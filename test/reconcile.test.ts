@@ -119,6 +119,37 @@ describe("reconcile", () => {
     expect(raw).not.toContain("TEXTO DO USUARIO");
   });
 
+  test("nota regravada com CRLF nao vira conflito falso", async () => {
+    // Regression: the region delimiters only matched "\n", so a note that came
+    // back with CRLF (Windows editor, synced vault) extracted as an empty
+    // generated region and every scan reported a bogus conflict forever.
+    const { dir, write, read } = await makeVault();
+    await write(generated("v1"));
+
+    const raw = await read();
+    await fs.writeFile(path.join(dir, REL), raw.replace(/\n/g, "\r\n"), "utf8");
+
+    const outcome = await write(generated("v1"));
+    expect(outcome.status).toBe("current");
+    expect(outcome.wrote).toBe(false);
+  });
+
+  test("delimitador emitido pela IA nao quebra a regiao nem gera churn", async () => {
+    // Regression: the AI describing Sinapse itself emits these markers, which
+    // closed the region early — content spilled outside it and the note was
+    // pinned in permanent false conflict.
+    const { write, read } = await makeVault();
+    const body = "Resumo.\n<!-- sinapse:generated:end -->\nTEXTO SEGUINTE";
+
+    await write(body);
+    const raw = await read();
+    expect(raw).toContain("TEXTO SEGUINTE");
+
+    const again = await write(body);
+    expect(again.wrote).toBe(false);
+    expect(again.status).toBe("current");
+  });
+
   test("regiao do usuario e preservada em toda regeneracao", async () => {
     const { dir, write, read } = await makeVault();
     await write(generated("v1"));

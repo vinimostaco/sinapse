@@ -3,7 +3,13 @@ import path from "node:path";
 import { writeFileAtomic } from "../core/atomicWrite.js";
 import { sha256 } from "../core/hash.js";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
-import { extractRegion, wrapRegion } from "./regions.js";
+import {
+  extractRegion,
+  normalizeForHash,
+  regionBlockRegex,
+  sanitizeRegionContent,
+  wrapRegion,
+} from "./regions.js";
 import type { NoteStatus } from "./types.js";
 
 export interface ConflictNote {
@@ -13,6 +19,10 @@ export interface ConflictNote {
   generatedAt: string | null;
   currentGenerated: string;
   proposed: string;
+}
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 const CONFLICT_CALLOUT =
@@ -66,9 +76,9 @@ export async function listConflicts(vaultPath: string): Promise<ConflictNote[]> 
 
 function stripProposedBlock(body: string): string {
   return body
-    .replace(/<!-- sinapse:proposed:start -->\n[\s\S]*?\n<!-- sinapse:proposed:end -->\n?/, "")
-    .replace(`${CONFLICT_CALLOUT}\n`, "")
-    .replace(/\n{3,}/g, "\n\n");
+    .replace(regionBlockRegex("proposed"), "")
+    .replace(new RegExp(`${escapeRegex(CONFLICT_CALLOUT)}\\r?\\n`), "")
+    .replace(/(\r?\n){3,}/g, "\n\n");
 }
 
 async function rewrite(
@@ -96,12 +106,12 @@ export async function acceptProposed(vaultPath: string, relPath: string): Promis
 
     const withoutProposed = stripProposedBlock(body);
     const newBody = withoutProposed.replace(
-      /<!-- sinapse:generated:start -->\n[\s\S]*?\n<!-- sinapse:generated:end -->/,
-      wrapRegion("generated", proposed),
+      regionBlockRegex("generated"),
+      `${wrapRegion("generated", proposed)}\n`,
     );
 
     const sinapse = { ...((meta.sinapse as Record<string, unknown>) ?? {}) };
-    sinapse.note_hash = sha256(proposed.trim());
+    sinapse.note_hash = sha256(normalizeForHash(sanitizeRegionContent(proposed)));
     sinapse.status = "current" satisfies NoteStatus;
 
     return { body: newBody, meta: { ...meta, sinapse } };
@@ -119,7 +129,7 @@ export async function rejectProposed(vaultPath: string, relPath: string): Promis
     const currentGenerated = extractRegion(newBody, "generated") ?? "";
 
     const sinapse = { ...((meta.sinapse as Record<string, unknown>) ?? {}) };
-    sinapse.note_hash = sha256(currentGenerated.trim());
+    sinapse.note_hash = sha256(normalizeForHash(currentGenerated));
     sinapse.status = "user-override" satisfies NoteStatus;
 
     return { body: newBody, meta: { ...meta, sinapse } };

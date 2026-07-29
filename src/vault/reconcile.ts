@@ -1,6 +1,6 @@
 import { sha256 } from "../core/hash.js";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
-import { extractRegion } from "./regions.js";
+import { extractRegion, normalizeForHash, sanitizeRegionContent } from "./regions.js";
 import { renderNoteBody } from "./templates.js";
 import type { GeneratedNoteInput, NoteStatus } from "./types.js";
 
@@ -23,13 +23,17 @@ export function reconcileNote(
   existingRaw: string | null,
   reconcileStrategy: "propose" | "auto",
 ): { content: string; status: NoteStatus } {
-  const newGeneratedHash = sha256(input.generatedBody.trim());
+  // Sanitize once, up front: what lands in the file is the sanitized text, so
+  // hashing anything else would compare against a string that never exists on
+  // disk and flag a conflict on every single scan.
+  const generatedBody = sanitizeRegionContent(input.generatedBody);
+  const newGeneratedHash = sha256(normalizeForHash(generatedBody));
 
   if (!existingRaw) {
     return {
       status: "current",
       content: buildFile(input, {
-        generatedMarkdown: input.generatedBody,
+        generatedMarkdown: generatedBody,
         userMarkdown: null,
         proposedMarkdown: null,
         noteHash: newGeneratedHash,
@@ -42,7 +46,7 @@ export function reconcileNote(
   const frontmatter = data as SinapseFrontmatterShape | null;
   const storedNoteHash = frontmatter?.sinapse?.note_hash;
   const currentGeneratedRegion = extractRegion(body, "generated") ?? "";
-  const currentGeneratedHash = sha256(currentGeneratedRegion.trim());
+  const currentGeneratedHash = sha256(normalizeForHash(currentGeneratedRegion));
   const userMarkdown = extractRegion(body, "user");
   const userEditedGeneratedRegion =
     storedNoteHash !== undefined && storedNoteHash !== currentGeneratedHash;
@@ -67,7 +71,7 @@ export function reconcileNote(
     return {
       status: "current",
       content: buildFile(input, {
-        generatedMarkdown: input.generatedBody,
+        generatedMarkdown: generatedBody,
         userMarkdown,
         proposedMarkdown: null,
         noteHash: newGeneratedHash,
@@ -83,7 +87,7 @@ export function reconcileNote(
   }
 
   const existingProposed = extractRegion(body, "proposed");
-  if (existingProposed !== null && existingProposed.trim() === input.generatedBody.trim()) {
+  if (existingProposed !== null && normalizeForHash(existingProposed) === normalizeForHash(generatedBody)) {
     // The same proposal is already pending review — leave the file untouched
     // so a watching daemon doesn't rewrite conflicted notes on every scan.
     return { status: "conflict", content: existingRaw };
@@ -97,7 +101,7 @@ export function reconcileNote(
     content: buildFile(input, {
       generatedMarkdown: currentGeneratedRegion,
       userMarkdown,
-      proposedMarkdown: input.generatedBody,
+      proposedMarkdown: generatedBody,
       noteHash: currentGeneratedHash,
       status: "conflict",
     }),

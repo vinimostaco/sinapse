@@ -2,6 +2,7 @@ import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_IGNORE_DIRS } from "./projectMarkers.js";
+import { createIgnoreMatcher, type IgnoreMatcher } from "./ignore.js";
 
 const MAX_FILES = 20;
 const MAX_FILE_BYTES = 20_000;
@@ -24,7 +25,7 @@ export interface ProjectContext {
   tree: string;
 }
 
-async function buildTree(root: string, maxEntries: number): Promise<string> {
+async function buildTree(root: string, maxEntries: number, isIgnored: IgnoreMatcher): Promise<string> {
   const lines: string[] = [];
 
   async function walk(dir: string, prefix: string, depth: number): Promise<void> {
@@ -40,6 +41,9 @@ async function buildTree(root: string, maxEntries: number): Promise<string> {
       if (lines.length >= maxEntries) return;
       if (entry.name.startsWith(".")) continue;
       if (DEFAULT_IGNORE_DIRS.has(entry.name)) continue;
+      // The tree is sent verbatim to a third-party AI, so paths the user
+      // excluded must not leak — filenames alone can disclose plenty.
+      if (isIgnored(path.join(dir, entry.name), entry.isDirectory())) continue;
       lines.push(`${prefix}${entry.name}${entry.isDirectory() ? "/" : ""}`);
       if (entry.isDirectory()) {
         await walk(path.join(dir, entry.name), `${prefix}  `, depth + 1);
@@ -59,7 +63,8 @@ async function buildTree(root: string, maxEntries: number): Promise<string> {
  * contexto em projetos grandes").
  */
 export async function gatherProjectContext(projectPath: string): Promise<ProjectContext> {
-  const tree = await buildTree(projectPath, MAX_TREE_ENTRIES);
+  const isIgnored = await createIgnoreMatcher(projectPath);
+  const tree = await buildTree(projectPath, MAX_TREE_ENTRIES, isIgnored);
 
   let rootEntries: Dirent[];
   try {
