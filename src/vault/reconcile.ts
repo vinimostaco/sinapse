@@ -1,142 +1,132 @@
 import { sha256 } from "../core/hash.js";
-import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
+import { CONFLICT_CALLOUT } from "./callout.js";
+import {
+  hasRegion,
+  insertProposedRegion,
+  joinNote,
+  readSinapseMeta,
+  removeProposedRegion,
+  replaceRegionContent,
+  replaceSinapseBlock,
+  splitNote,
+} from "./noteFile.js";
 import { extractRegion, normalizeForHash, sanitizeRegionContent } from "./regions.js";
-import { renderNoteBody } from "./templates.js";
+import { renderNewNote } from "./templates.js";
 import type { GeneratedNoteInput, NoteStatus } from "./types.js";
 
-interface SinapseFrontmatterShape {
-  sinapse?: {
-    note_hash?: string;
-    status?: NoteStatus;
+function buildMeta(input: GeneratedNoteInput, noteHash: string, status: NoteStatus) {
+  return {
+    managed: true,
+    source_paths: input.sourcePaths,
+    source_hash: input.sourceHash,
+    note_hash: noteHash,
+    generated_at: input.generatedAt,
+    generated_by: input.generatedBy,
+    status,
+    schema_version: 1,
   };
 }
 
 /**
- * The reconciliation state machine from plan.md: regenerating a note never
- * silently clobbers a hand-edit. Detection works by comparing the hash of the
- * generated region as it exists on disk against the note_hash Sinapse itself
- * recorded last time it wrote the file — a mismatch means the user (not
- * Sinapse) touched that region since.
+ * The reconciliation state machine: regenerating a note never silently clobbers
+ * a hand-edit.
+ *
+ * Two rules earned the hard way:
+ *  - Edit in place. Rebuilding from a template deleted user frontmatter keys, a
+ *    renamed heading, and any section the user added outside the regions.
+ *  - Fail closed. When the note cannot be understood (unparseable frontmatter,
+ *    missing note_hash, damaged delimiters) the safe assumption is that it is the
+ *    user's, not ours. Failing open overwrote exactly what this exists to protect.
  */
 export function reconcileNote(
   input: GeneratedNoteInput,
   existingRaw: string | null,
   reconcileStrategy: "propose" | "auto",
 ): { content: string; status: NoteStatus } {
-  // Sanitize once, up front: what lands in the file is the sanitized text, so
-  // hashing anything else would compare against a string that never exists on
-  // disk and flag a conflict on every single scan.
   const generatedBody = sanitizeRegionContent(input.generatedBody);
   const newGeneratedHash = sha256(normalizeForHash(generatedBody));
 
   if (!existingRaw) {
     return {
       status: "current",
-      content: buildFile(input, {
-        generatedMarkdown: generatedBody,
-        userMarkdown: null,
-        proposedMarkdown: null,
-        noteHash: newGeneratedHash,
-        status: "current",
-      }),
+      content: renderNewNote(input, generatedBody, buildMeta(input, newGeneratedHash, "current")),
     };
   }
 
-  const { data, body } = parseFrontmatter(existingRaw);
-  const frontmatter = data as SinapseFrontmatterShape | null;
-  const storedNoteHash = frontmatter?.sinapse?.note_hash;
-  const currentGeneratedRegion = extractRegion(body, "generated") ?? "";
-  const currentGeneratedHash = sha256(normalizeForHash(currentGeneratedRegion));
-  const userMarkdown = extractRegion(body, "user");
-  const userEditedGeneratedRegion =
-    storedNoteHash !== undefined && storedNoteHash !== currentGeneratedHash;
-  // Once a note is in conflict or user-override, its generated region belongs
-  // to the user until `sinapse review` says otherwise. This flag can't be
-  // derived from note_hash alone: writing a conflict re-anchors note_hash to
-  // the user's own text, which would make the very next scan mistake the note
-  // for untouched-and-safe and overwrite exactly what we set out to protect.
-  const status = frontmatter?.sinapse?.status;
+  const { frontmatterRaw, body } = splitNote(existingRaw);
+  const meta = readSinapseMeta(frontmatterRaw);
+  const storedNoteHash = typeof meta?.note_hash === "string" ? meta.note_hash : undefined;
+  const status = typeof meta?.status === "string" ? (meta.status as NoteStatus) : undefined;
+
+  const currentGeneratedRegion = extractRegion(body, "generated");
+  const generatedRegionIntact = currentGeneratedRegion !== null && hasRegion(body, "generated");
+  const currentGeneratedHash = generatedRegionIntact
+    ? sha256(normalizeForHash(currentGeneratedRegion))
+    : null;
+
+  // Any of these means we cannot prove the region is still ours.
+  const cannotVerify = meta === null || storedNoteHash === undefined || !generatedRegionIntact;
+  const userEditedRegion = currentGeneratedHash !== null && storedNoteHash !== currentGeneratedHash;
   const noteIsUserOwned = status === "user-override" || status === "conflict";
-  const mustPropose = userEditedGeneratedRegion || noteIsUserOwned;
+  const mustPropose = cannotVerify || userEditedRegion || noteIsUserOwned;
 
   if (reconcileStrategy === "auto" || !mustPropose) {
     if (newGeneratedHash === currentGeneratedHash) {
-      // Nothing actually changed — return the file byte-for-byte so the
-      // caller can skip the write instead of bumping generated_at on every
-      // scan for no reason (that would churn the vault/sync on every run).
+      // Nothing changed — return byte-identical so the caller skips the write and
+      // a synced vault sees no churn.
       return { status: "current", content: existingRaw };
     }
-    // Fast path: either the user opted into always-overwrite, or nothing
-    // hand-edited needs protecting — safe to regenerate silently.
+    const nextBody = replaceRegionContent(body, "generated", generatedBody);
+    if (nextBody === null) {
+      // `auto` reached a note whose region is unusable; refuse rather than guess.
+      return { status: "conflict", content: existingRaw };
+    }
     return {
       status: "current",
-      content: buildFile(input, {
-        generatedMarkdown: generatedBody,
-        userMarkdown,
-        proposedMarkdown: null,
-        noteHash: newGeneratedHash,
-        status: "current",
-      }),
+      content: joinNote(
+        replaceSinapseBlock(frontmatterRaw, buildMeta(input, newGeneratedHash, "current")),
+        removeProposedRegion(nextBody, CONFLICT_CALLOUT),
+      ),
     };
   }
 
-  if (newGeneratedHash === currentGeneratedHash) {
-    // Regenerated content is identical to what's already there (e.g. the
-    // user's edit happened to converge back) — nothing to propose.
+  if (currentGeneratedHash !== null && newGeneratedHash === currentGeneratedHash) {
+    // The user's edit happens to match what we would generate — nothing to propose.
     return { status: "user-override", content: existingRaw };
   }
 
   const existingProposed = extractRegion(body, "proposed");
-  if (existingProposed !== null && normalizeForHash(existingProposed) === normalizeForHash(generatedBody)) {
-    // The same proposal is already pending review — leave the file untouched
-    // so a watching daemon doesn't rewrite conflicted notes on every scan.
+  if (
+    existingProposed !== null &&
+    normalizeForHash(existingProposed) === normalizeForHash(generatedBody)
+  ) {
+    // Same proposal already pending review; leave the file alone.
     return { status: "conflict", content: existingRaw };
   }
 
-  // Hand-edited region + changed source: never overwrite. Keep the existing
-  // generated region (and its hash) exactly as-is, and surface the new
-  // content as a proposal the user reviews explicitly.
+  if (generatedBody.trim() === "") {
+    // An empty proposal would write an empty block that `sinapse review` skips,
+    // stranding the note in a conflict nobody can see or clear.
+    return { status: status ?? "conflict", content: existingRaw };
+  }
+
+  // Replace an outdated proposal, or insert a new one after the generated block.
+  const withoutOld = existingProposed !== null ? removeProposedRegion(body, CONFLICT_CALLOUT) : body;
+  const proposedBody = insertProposedRegion(withoutOld, generatedBody, CONFLICT_CALLOUT);
+  if (proposedBody === null) {
+    // No usable generated block to anchor a proposal to. Writing anything here
+    // risks losing the user's text, and the note is already flagged.
+    return { status: "conflict", content: existingRaw };
+  }
+
+  // note_hash keeps describing what is on disk, so the next scan still sees the
+  // region as the user's.
+  const anchorHash = currentGeneratedHash ?? storedNoteHash ?? newGeneratedHash;
   return {
     status: "conflict",
-    content: buildFile(input, {
-      generatedMarkdown: currentGeneratedRegion,
-      userMarkdown,
-      proposedMarkdown: generatedBody,
-      noteHash: currentGeneratedHash,
-      status: "conflict",
-    }),
+    content: joinNote(
+      replaceSinapseBlock(frontmatterRaw, buildMeta(input, anchorHash, "conflict")),
+      proposedBody,
+    ),
   };
-}
-
-function buildFile(
-  input: GeneratedNoteInput,
-  opts: {
-    generatedMarkdown: string;
-    userMarkdown: string | null;
-    proposedMarkdown: string | null;
-    noteHash: string;
-    status: NoteStatus;
-  },
-): string {
-  const frontmatter = serializeFrontmatter({
-    sinapse: {
-      managed: true,
-      source_paths: input.sourcePaths,
-      source_hash: input.sourceHash,
-      note_hash: opts.noteHash,
-      generated_at: input.generatedAt,
-      generated_by: input.generatedBy,
-      status: opts.status,
-      schema_version: 1,
-    },
-    tags: input.tags,
-  });
-
-  const body = renderNoteBody({
-    generatedMarkdown: opts.generatedMarkdown,
-    userMarkdown: opts.userMarkdown,
-    proposedMarkdown: opts.proposedMarkdown,
-  });
-
-  return `${frontmatter}\n# ${input.title}\n\n${body}`;
 }

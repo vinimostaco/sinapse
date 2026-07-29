@@ -1,38 +1,45 @@
+import yaml from "js-yaml";
 import type { AnalysisResult } from "../adapters/types.js";
 import { wrapRegion } from "./regions.js";
+import type { GeneratedNoteInput } from "./types.js";
 
 export function renderAnalysisMarkdown(result: AnalysisResult): string {
   const parts = [result.summary.trim()];
   for (const section of result.sections) {
     parts.push(`### ${section.heading}\n\n${section.body.trim()}`);
   }
-  return parts.join("\n\n");
+  return parts.filter((p) => p !== "").join("\n\n");
 }
 
-export function renderNoteBody(opts: {
-  generatedMarkdown: string;
-  userMarkdown: string | null;
-  proposedMarkdown: string | null;
-}): string {
-  const parts: string[] = [
+export const USER_REGION_PLACEHOLDER =
+  "_Adicione suas anotacoes aqui — o Sinapse nunca sobrescreve esta secao._";
+
+/**
+ * Used only for a note that does not exist yet. Every later write edits the file
+ * in place (see noteFile.ts) — re-rendering an existing note from this template
+ * would delete anything the template has no slot for.
+ */
+export function renderNewNote(
+  input: GeneratedNoteInput,
+  generatedBody: string,
+  sinapse: Record<string, unknown>,
+): string {
+  const frontmatter = yaml
+    .dump({ sinapse, tags: input.tags }, { lineWidth: 100 })
+    .replace(/\n+$/, "");
+
+  const body = [
+    `# ${input.title}`,
+    "",
     "> [!info] Gerado automaticamente pelo Sinapse — verifique antes de confiar cegamente.",
-    wrapRegion("generated", opts.generatedMarkdown),
-  ];
+    "",
+    wrapRegion("generated", generatedBody),
+    "",
+    "## Notas do usuario",
+    "",
+    wrapRegion("user", USER_REGION_PLACEHOLDER),
+    "",
+  ].join("\n");
 
-  if (opts.proposedMarkdown) {
-    parts.push(
-      "> [!warning] O codigo-fonte mudou mas esta nota foi editada manualmente — revise a atualizacao proposta abaixo (`sinapse review`).",
-    );
-    parts.push(wrapRegion("proposed", opts.proposedMarkdown));
-  }
-
-  parts.push("## Notas do usuario");
-  parts.push(
-    wrapRegion(
-      "user",
-      opts.userMarkdown ?? "_Adicione suas anotacoes aqui — o Sinapse nunca sobrescreve esta secao._",
-    ),
-  );
-
-  return parts.join("\n\n") + "\n";
+  return `---\n${frontmatter}\n---\n\n${body}`;
 }

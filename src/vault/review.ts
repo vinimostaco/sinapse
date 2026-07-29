@@ -2,14 +2,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../core/atomicWrite.js";
 import { sha256 } from "../core/hash.js";
-import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
+import { CONFLICT_CALLOUT } from "./callout.js";
 import {
-  extractRegion,
-  normalizeForHash,
-  regionBlockRegex,
-  sanitizeRegionContent,
-  wrapRegion,
-} from "./regions.js";
+  joinNote,
+  readSinapseMeta,
+  removeProposedRegion,
+  replaceRegionContent,
+  replaceSinapseBlock,
+  splitNote,
+} from "./noteFile.js";
+import { extractRegion, normalizeForHash, sanitizeRegionContent } from "./regions.js";
 import type { NoteStatus } from "./types.js";
 
 export interface ConflictNote {
@@ -20,13 +22,6 @@ export interface ConflictNote {
   currentGenerated: string;
   proposed: string;
 }
-
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-const CONFLICT_CALLOUT =
-  "> [!warning] O codigo-fonte mudou mas esta nota foi editada manualmente — revise a atualizacao proposta abaixo (`sinapse review`).";
 
 async function* walkMarkdown(dir: string, base = dir): AsyncGenerator<string> {
   let entries;
@@ -54,17 +49,20 @@ export async function listConflicts(vaultPath: string): Promise<ConflictNote[]> 
     const raw = await fs.readFile(path.join(vaultPath, relPath), "utf8").catch(() => null);
     if (!raw) continue;
 
-    const { data, body } = parseFrontmatter(raw);
-    const meta = (data as { sinapse?: { status?: NoteStatus; generated_at?: string } } | null)?.sinapse;
+    const { frontmatterRaw, body } = splitNote(raw);
+    const meta = readSinapseMeta(frontmatterRaw);
     if (meta?.status !== "conflict") continue;
 
     const proposed = extractRegion(body, "proposed");
-    if (!proposed) continue;
+    // Compared against null, not falsiness: an empty-but-present block still
+    // counts, otherwise the note stays stuck in a conflict the user can neither
+    // see nor clear.
+    if (proposed === null) continue;
 
     conflicts.push({
       relPath,
       title: body.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? relPath,
-      generatedAt: meta.generated_at ?? null,
+      generatedAt: typeof meta.generated_at === "string" ? meta.generated_at : null,
       currentGenerated: extractRegion(body, "generated") ?? "",
       proposed,
     });
@@ -74,25 +72,25 @@ export async function listConflicts(vaultPath: string): Promise<ConflictNote[]> 
   return conflicts;
 }
 
-function stripProposedBlock(body: string): string {
-  return body
-    .replace(regionBlockRegex("proposed"), "")
-    .replace(new RegExp(`${escapeRegex(CONFLICT_CALLOUT)}\\r?\\n`), "")
-    .replace(/(\r?\n){3,}/g, "\n\n");
-}
-
 async function rewrite(
   vaultPath: string,
   relPath: string,
-  transform: (body: string, meta: Record<string, unknown>) => { body: string; meta: Record<string, unknown> },
+  transform: (body: string) => { body: string; sinapse: Record<string, unknown> },
 ): Promise<void> {
   const full = path.join(vaultPath, relPath);
   const raw = await fs.readFile(full, "utf8");
-  const { data, body } = parseFrontmatter(raw);
-  if (!data) throw new Error(`Nota sem frontmatter do Sinapse: ${relPath}`);
+  const { frontmatterRaw, body } = splitNote(raw);
 
-  const result = transform(body, data);
-  await writeFileAtomic(full, `${serializeFrontmatter(result.meta)}\n${result.body.trim()}\n`);
+  const meta = readSinapseMeta(frontmatterRaw);
+  if (!meta) throw new Error(`Nota sem metadados legiveis do Sinapse: ${relPath}`);
+
+  const result = transform(body);
+  // Only the `sinapse` block is rewritten; every other frontmatter key stays as
+  // the user's raw text (see noteFile.replaceSinapseBlock).
+  await writeFileAtomic(
+    full,
+    joinNote(replaceSinapseBlock(frontmatterRaw, { ...meta, ...result.sinapse }), result.body),
+  );
 }
 
 /**
@@ -100,21 +98,28 @@ async function rewrite(
  * re-anchored to it so the next scan sees a clean, non-conflicting note.
  */
 export async function acceptProposed(vaultPath: string, relPath: string): Promise<void> {
-  await rewrite(vaultPath, relPath, (body, meta) => {
+  await rewrite(vaultPath, relPath, (body) => {
     const proposed = extractRegion(body, "proposed");
-    if (!proposed) throw new Error(`Nota nao tem bloco proposto: ${relPath}`);
+    if (proposed === null) throw new Error(`Nota nao tem bloco proposto: ${relPath}`);
 
-    const withoutProposed = stripProposedBlock(body);
-    const newBody = withoutProposed.replace(
-      regionBlockRegex("generated"),
-      `${wrapRegion("generated", proposed)}\n`,
-    );
+    const withoutProposed = removeProposedRegion(body, CONFLICT_CALLOUT);
+    const nextBody = replaceRegionContent(withoutProposed, "generated", proposed);
+    // Refuse instead of silently dropping the accepted content: a no-op replace
+    // used to leave the note with no generated region at all, and a note_hash
+    // describing text that existed nowhere in the file.
+    if (nextBody === null) {
+      throw new Error(
+        `Nota ${relPath} nao tem uma regiao gerada intacta para receber a proposta. Ajuste os delimitadores no Obsidian e tente de novo.`,
+      );
+    }
 
-    const sinapse = { ...((meta.sinapse as Record<string, unknown>) ?? {}) };
-    sinapse.note_hash = sha256(normalizeForHash(sanitizeRegionContent(proposed)));
-    sinapse.status = "current" satisfies NoteStatus;
-
-    return { body: newBody, meta: { ...meta, sinapse } };
+    return {
+      body: nextBody,
+      sinapse: {
+        note_hash: sha256(normalizeForHash(sanitizeRegionContent(proposed))),
+        status: "current" satisfies NoteStatus,
+      },
+    };
   });
 }
 
@@ -124,14 +129,20 @@ export async function acceptProposed(vaultPath: string, relPath: string): Promis
  * silently reverting it.
  */
 export async function rejectProposed(vaultPath: string, relPath: string): Promise<void> {
-  await rewrite(vaultPath, relPath, (body, meta) => {
-    const newBody = stripProposedBlock(body);
-    const currentGenerated = extractRegion(newBody, "generated") ?? "";
+  await rewrite(vaultPath, relPath, (body) => {
+    if (extractRegion(body, "proposed") === null) {
+      throw new Error(`Nota nao tem bloco proposto para rejeitar: ${relPath}`);
+    }
 
-    const sinapse = { ...((meta.sinapse as Record<string, unknown>) ?? {}) };
-    sinapse.note_hash = sha256(normalizeForHash(currentGenerated));
-    sinapse.status = "user-override" satisfies NoteStatus;
+    const nextBody = removeProposedRegion(body, CONFLICT_CALLOUT);
+    const currentGenerated = extractRegion(nextBody, "generated") ?? "";
 
-    return { body: newBody, meta: { ...meta, sinapse } };
+    return {
+      body: nextBody,
+      sinapse: {
+        note_hash: sha256(normalizeForHash(currentGenerated)),
+        status: "user-override" satisfies NoteStatus,
+      },
+    };
   });
 }
