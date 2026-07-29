@@ -135,6 +135,30 @@ da metáfora "sinapse".
 `VaultBackend` é definido como interface desde a Fase 1, mesmo com uma única implementação
 (Obsidian), para que a Fase 3 (outros backends) seja aditiva em vez de reescrita.
 
+## Detecção de mudança vs. contexto da IA
+
+São dois mecanismos distintos e **não devem compartilhar implementação**:
+
+- `core/fingerprint.ts` decide **se** vale gastar uma chamada de IA. Percorre os
+  arquivos não ignorados e hasheia conteúdo (metadados para arquivos muito grandes),
+  com limites de profundidade e quantidade.
+- `core/gatherContext.ts` decide **o que** o modelo vê. É limitado por orçamento de
+  tokens: manifestos da raiz, README e uma árvore rasa.
+
+Derivar o sinal de mudança do contexto tornava o daemon inoperante para edições de
+conteúdo — ver `research.md`, "Rodada de revisao pos-Fase 2".
+
+## Contrato com o motor de IA
+
+- Invocação por **stdin**, nunca argv: conteúdo de projeto estoura `MAX_ARG_STRLEN`
+  (~128KB) com `spawn E2BIG`, e argv é legível em `/proc/<pid>/cmdline`.
+- **Sem ferramentas** (`--tools ""` no Claude Code): o Sinapse escolhe o que o modelo
+  vê. Uma CLI agêntica com ferramentas habilitadas lê `.env` e arquivos excluídos por
+  conta própria.
+- **Timeout obrigatório**: um processo travado prende a fila indefinidamente.
+- **Saída validada antes do vault**: resposta vazia ou malformada é rejeitada, nunca
+  escrita (e nunca cacheada como atualizada).
+
 ## Watcher & atualização incremental
 
 - Biblioteca: `chokidar`.
@@ -185,11 +209,11 @@ var só no momento da chamada, nunca gravadas em disco pelo Sinapse.
 
 ## Fases
 
-- **Fase 1 (sem daemon)**: CLI Ink completa (onboarding, setup de vault, escolha de
+- **Fase 1 (sem daemon) — IMPLEMENTADA**: CLI Ink completa (onboarding, setup de vault, escolha de
   motor), scanner + detecção de projeto por marcadores, adapter Claude Code implementado
   primeiro (demais como stub), vault writer já com frontmatter/regiões delimitadas desde o
   início (retrofit depois seria caro), comando síncrono `sinapse scan`.
-- **Fase 2 (daemon + reconciliação)**: `sinapsed` + socket IPC + comandos de controle na
+- **Fase 2 (daemon + reconciliação) — IMPLEMENTADA**: `sinapsed` + socket IPC + comandos de controle na
   CLI, watcher + fila, máquina de estados de reconciliação completa + `sinapse review`,
   dashboard ao vivo via stream de eventos, unidade `systemd --user` (confirmada disponível
   no ambiente atual) com fallback manual para quem não tem systemd.

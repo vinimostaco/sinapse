@@ -92,6 +92,63 @@ Dado concreto coletado durante o planejamento, usado para calibrar a Fase 1:
 | Limite de contexto em projetos muito grandes | Questão em aberto — provável necessidade de abordagem map-reduce (resumir submódulos, depois alimentar a nota-índice); não desenhado em detalhe ainda |
 | Uso do mesmo vault por múltiplas máquinas | Não coordenado em v1; documentar "uma máquina ativa por vez" como limitação conhecida |
 
+## Rodada de revisao pos-Fase 2 (2026-07-29)
+
+Tres revisoes independentes (daemon, core/CLI, vault) sobre o codigo da Fase 2.
+O resultado mudou invariantes do projeto, nao so linhas de codigo.
+
+### O achado que redefiniu um invariante
+
+A deteccao de mudanca vinha do mesmo material montado para a IA (arvore rasa +
+uns poucos manifestos da raiz). Consequencia: o usuario podia reescrever todas as
+funcoes de `src/` e o hash saia identico — o daemon dizia "sem mudancas" e nao
+fazia nada. A unica razao de existir do daemon estava silenciosamente inoperante.
+
+Invariante estabelecido: **o sinal de mudanca e o contexto da IA sao coisas
+separadas e nao devem compartilhar implementacao.** O contexto e limitado por
+orcamento de tokens; o sinal precisa cobrir o que o usuario considera "mudou".
+Hoje isso vive em `core/fingerprint.ts`, que le o conteudo dos arquivos nao
+ignorados, independente do que vai no prompt.
+
+Licao de teste associada: o teste de ponta a ponta da Fase 2 passou porque
+adicionava arquivos e mexia no README — exatamente os dois casos que o hash
+antigo enxergava. Testar o caminho que o autor imaginou nao e testar o caminho
+que o usuario percorre.
+
+### Invariantes adicionais que passaram a valer
+
+- **Saida do motor de IA e entrada nao confiavel.** Resposta vazia ou com chaves
+  inesperadas era aceita, renderizava regiao vazia, sobrescrevia uma nota boa e
+  gravava o hash como atualizado — nunca se corrigia. Validacao agora acontece
+  antes de qualquer escrita no vault.
+- **Nenhuma chamada de IA sem prazo.** Um `claude` travado prendia a fila para
+  sempre, sem log e sem erro, com o daemon parecendo saudavel.
+- **O motor nao decide o que pode ler.** A CLI agentica rodava dentro do projeto
+  com ferramentas habilitadas e podia ler `.env` ou o que o `.gitignore` excluiu.
+  Passou a ser invocada com `--tools ""`: o Sinapse escolhe o que o modelo ve e
+  injeta no prompt. Verificado empiricamente que a flag impede leitura de arquivo.
+- **Publicar "daemon encerrado" e um compromisso.** Liberar socket e pidfile antes
+  de drenar permitia um segundo daemon subir e competir pela mesma nota.
+- **Prompt nao vai por argv.** Acima de ~128KB estoura `spawn E2BIG`, e o conteudo
+  fica legivel em `/proc/<pid>/cmdline` enquanto a chamada roda. Vai por stdin.
+- **Estado do produto tem que ser redirecionavel.** `paths.ts` congelava
+  `~/.sinapse` em constantes no import, e o proprio suite de testes escrevia no
+  diretorio real do usuario — um daemon rodando adotou a fila deixada pelos testes
+  como trabalho legitimo. Existe `SINAPSE_HOME` por isso.
+
+### Ajuste no subconjunto de .gitignore
+
+A regra "ignore qualquer segmento que comece com ponto" era agressiva demais:
+escondia `.github/`, `.config/` e, em um repo de dotfiles, o projeto inteiro.
+Trocada por uma lista de diretorios notoriamente ruidosos (`.git`, `.venv`,
+`.next`, caches). Tambem corrigidos: `build/` ignorava um arquivo chamado `build`,
+e um padrao com barra era aplicado em qualquer profundidade em vez de ancorado.
+
+### Limitacao conhecida que permanece
+
+Renomear ou mover um diretorio de projeto gera um novo id (derivado do caminho),
+logo um novo `vaultSubpath`: a nota antiga fica orfa em vez de ser atualizada.
+
 ## Referências consultadas
 
 - Ink — https://github.com/vadimdemedes/ink
