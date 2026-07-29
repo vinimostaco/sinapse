@@ -91,7 +91,8 @@ export async function runDaemon(): Promise<void> {
         const detail =
           outcome.kind === "skipped"
             ? `sem mudancas (${outcome.reason})`
-            : `${outcome.status}${outcome.wrote ? " (atualizado)" : ""}`;
+            : `${outcome.status}${outcome.wrote ? " (atualizado)" : ""}` +
+              ` · ${outcome.modulesAnalyzed}/${outcome.modulesTotal} modulo(s)`;
 
         runtime.lastResult = detail;
         runtime.lastError = null;

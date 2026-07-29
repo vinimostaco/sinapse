@@ -122,7 +122,12 @@ function buildPrompt(promptSpec: string, context: InvokeContext): string {
   return [
     promptSpec,
     `Projeto: ${context.projectName}`,
-    'Responda SOMENTE com um JSON no formato {"summary": string, "sections": [{"heading": string, "body": string}], "links": string[]}, sem texto fora do JSON.',
+    // Without this the model tries to explore the project anyway and emits
+    // tool-invocation markup as plain text instead of an answer — the tools are
+    // disabled, so the call is simply wasted.
+    "Voce NAO tem ferramentas disponiveis: nao tente ler arquivos, listar diretorios nem executar comandos." +
+      " Baseie-se exclusivamente no conteudo fornecido abaixo. Se algo nao estiver aqui, diga que nao foi possivel determinar.",
+    'Responda SOMENTE com um JSON no formato {"summary": string, "sections": [{"heading": string, "body": string}], "links": string[]}, sem texto fora do JSON e sem cercas de codigo.',
     "Arquivos:",
     fileList,
   ].join("\n\n");

@@ -3,25 +3,41 @@ import { projectIndexPath } from "./paths.js";
 import { writeJsonAtomic } from "./atomicWrite.js";
 
 export interface ProjectIndex {
-  schemaVersion: 1;
-  /** Hash of the analyzed source context the last time the AI engine ran. */
+  schemaVersion: 2;
+  /** Whole-project fingerprint, gating the project overview note. */
   sourceHash: string | null;
   lastAnalyzedAt: string | null;
+  /** module slug -> module fingerprint, so only changed modules are re-analyzed. */
+  modules: Record<string, string>;
 }
 
-const EMPTY: ProjectIndex = { schemaVersion: 1, sourceHash: null, lastAnalyzedAt: null };
+const EMPTY: ProjectIndex = {
+  schemaVersion: 2,
+  sourceHash: null,
+  lastAnalyzedAt: null,
+  modules: {},
+};
 
 /**
  * Disposable per-project cache used only to skip redundant AI calls. The vault
  * frontmatter remains the durable source of truth (constitution principle 1),
- * so losing this file costs one extra analysis, never data.
+ * so losing this file costs extra analyses, never data.
  */
 export async function loadProjectIndex(projectId: string): Promise<ProjectIndex> {
   try {
     const raw = await fs.readFile(projectIndexPath(projectId), "utf8");
-    return { ...EMPTY, ...(JSON.parse(raw) as Partial<ProjectIndex>) };
+    const parsed = JSON.parse(raw) as Partial<ProjectIndex>;
+    return {
+      ...EMPTY,
+      ...parsed,
+      // A v1 file has no `modules`; treating it as empty just re-analyzes once.
+      modules:
+        parsed.modules && typeof parsed.modules === "object" && !Array.isArray(parsed.modules)
+          ? (parsed.modules as Record<string, string>)
+          : {},
+    };
   } catch {
-    return { ...EMPTY };
+    return { ...EMPTY, modules: {} };
   }
 }
 

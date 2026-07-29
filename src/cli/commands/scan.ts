@@ -4,9 +4,12 @@ import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
 import { ObsidianVaultBackend } from "../../vault/obsidian.js";
 
 /**
- * One-shot scan. Forces re-analysis by default: someone typing `sinapse scan`
- * is asking for work to happen, not for a cache hit (the daemon is the one
- * that relies on the incremental skip).
+ * One-shot scan, incremental by default.
+ *
+ * Forcing used to be the default, which was defensible when a project meant one
+ * AI call. Now each project also costs one call per changed module, so forcing
+ * would bill a full re-analysis of every module every time someone types
+ * `sinapse scan`. `--force` is there for when that is actually wanted.
  */
 export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
   const config = await loadConfig();
@@ -41,7 +44,7 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
         adapter,
         vault,
         reconcileStrategy: config.reconcileStrategy,
-        force: opts.force ?? true,
+        force: opts.force ?? false,
       });
 
       if (outcome.kind === "skipped") {
@@ -57,6 +60,13 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
       console.log(
         `  status: ${outcome.status}${outcome.wrote ? " (atualizado)" : " (sem mudancas)"} -> ${outcome.relPath}`,
       );
+      console.log(
+        `  modulos: ${outcome.modulesAnalyzed} analisado(s) de ${outcome.modulesTotal}`,
+      );
+      if (outcome.modulesDropped.length > 0) {
+        // Never let a cap silently reduce coverage.
+        console.log(`  fora do limite: ${outcome.modulesDropped.join(", ")}`);
+      }
     } catch (err) {
       console.error(`  Erro ao analisar ${project.name}: ${(err as Error).message}`);
     }

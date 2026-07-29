@@ -1,69 +1,188 @@
 import path from "node:path";
-import type { AiEngineAdapter } from "../adapters/types.js";
+import type { AiEngineAdapter, AnalysisResult } from "../adapters/types.js";
 import type { VaultBackend } from "../vault/types.js";
 import { renderAnalysisMarkdown } from "../vault/templates.js";
 import { computeSourceFingerprint } from "./fingerprint.js";
 import { gatherProjectContext } from "./gatherContext.js";
+import { discoverModules, readModuleFiles, type ProjectModule } from "./modules.js";
 import { loadProjectIndex, saveProjectIndex } from "./projectIndex.js";
 import type { ProjectRecord, ReconcileStrategy } from "./types.js";
 
-export const ANALYSIS_PROMPT = [
+export const PROJECT_PROMPT = [
   "Voce e um analista de arquitetura de software.",
   "Leia os arquivos e a arvore de diretorios fornecidos deste projeto e escreva, em portugues,",
   "um resumo cobrindo: proposito do projeto, principais modulos/pastas, tecnologias usadas e pontos de entrada.",
 ].join(" ");
 
+export const MODULE_PROMPT = [
+  "Voce e um analista de arquitetura de software.",
+  "Descreva, em portugues, APENAS este modulo (um diretorio do projeto):",
+  "qual responsabilidade ele tem, o que cada arquivo principal faz, e de quais outras partes do projeto ele depende.",
+  "No campo 'links', liste os caminhos de diretorio de outros modulos dos quais este depende (ex: src/db).",
+].join(" ");
+
 export type AnalyzeOutcome =
   | { kind: "skipped"; reason: "unchanged" | "empty" }
-  | { kind: "written"; status: string; wrote: boolean; relPath: string };
+  | {
+      kind: "written";
+      status: string;
+      wrote: boolean;
+      relPath: string;
+      /** Module notes actually re-analyzed in this pass. */
+      modulesAnalyzed: number;
+      modulesTotal: number;
+      modulesDropped: string[];
+    };
 
 export interface AnalyzeOptions {
   project: ProjectRecord;
   adapter: AiEngineAdapter;
   vault: VaultBackend;
   reconcileStrategy: ReconcileStrategy;
-  /** Re-analyze even when the source hash is unchanged (manual `sinapse scan`). */
+  /** Re-analyze even when the fingerprint is unchanged (manual `sinapse scan`). */
   force?: boolean;
   timeoutMs?: number;
+  maxModules?: number;
 }
 
 export function projectNoteRelPath(project: ProjectRecord): string {
   return path.posix.join("Sinapse", project.vaultSubpath, "_index.md");
 }
 
+export function moduleNoteRelPath(project: ProjectRecord, slug: string): string {
+  return path.posix.join("Sinapse", project.vaultSubpath, "Modules", `${slug}.md`);
+}
+
+/** Obsidian resolves a path-qualified wikilink from the vault root. */
+function moduleWikilink(project: ProjectRecord, mod: { slug: string; label: string }): string {
+  return `[[Sinapse/${project.vaultSubpath}/Modules/${mod.slug}|${mod.label}]]`;
+}
+
+function indexWikilink(project: ProjectRecord): string {
+  return `[[Sinapse/${project.vaultSubpath}/_index|${project.name}]]`;
+}
+
 /**
- * Analyzes one project and reconciles the result into the vault. Shared by the
- * one-shot CLI scan and the daemon so both apply the same incremental rules —
- * notably skipping the (billable) AI call when nothing changed.
+ * Maps the AI's free-form `links` onto real module notes, so the graph only ever
+ * contains links that resolve. Anything unrecognized is dropped rather than
+ * producing a dead link in Obsidian.
+ */
+function resolveLinks(
+  project: ProjectRecord,
+  links: string[],
+  modules: ProjectModule[],
+  selfSlug: string,
+): string[] {
+  const out: string[] = [];
+  for (const raw of links) {
+    const needle = raw.trim().replace(/^\.\//, "").replace(/\/+$/, "").toLowerCase();
+    if (!needle) continue;
+    const hit = modules.find(
+      (m) => m.slug !== selfSlug && (m.label.toLowerCase() === needle || m.slug === needle),
+    );
+    if (hit && !out.includes(hit.slug)) out.push(hit.slug);
+  }
+  return out;
+}
+
+function withRelated(body: string, links: string[]): string {
+  if (links.length === 0) return body;
+  return `${body}\n\n### Relacionados\n\n${links.map((l) => `- ${l}`).join("\n")}`;
+}
+
+/**
+ * Analyzes one project into a small graph of notes: a project hub plus one note
+ * per module, linked with wikilinks so Obsidian's graph view renders the
+ * codebase as a network.
+ *
+ * Module notes are analyzed independently and only when their own fingerprint
+ * changed — each one is a billed call, and the daemon runs unattended.
  */
 export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutcome> {
   const { project, adapter, vault, reconcileStrategy } = opts;
 
   const relPath = projectNoteRelPath(project);
-  // Fingerprint first: it is cheap next to a billed AI call, and it is what
-  // decides whether the call happens at all.
+  // Fingerprint first: cheap next to a billed AI call, and it decides whether any
+  // call happens at all.
   const sourceHash = await computeSourceFingerprint(project.path);
+  const index = await loadProjectIndex(project.id);
 
-  if (!opts.force) {
-    const index = await loadProjectIndex(project.id);
-    // Only trust the cache if the note is actually still there — otherwise a
-    // deleted note would never be regenerated.
-    if (index.sourceHash === sourceHash && (await vault.readNoteRaw(relPath)) !== null) {
-      return { kind: "skipped", reason: "unchanged" };
-    }
+  const { modules, dropped } = await discoverModules(project.path, opts.maxModules);
+  const staleModules = modules.filter((m) => opts.force || index.modules[m.slug] !== m.hash);
+  const projectStale = opts.force || index.sourceHash !== sourceHash;
+
+  if (!projectStale && staleModules.length === 0 && (await vault.readNoteRaw(relPath)) !== null) {
+    return { kind: "skipped", reason: "unchanged" };
   }
 
   const context = await gatherProjectContext(project.path);
-  if (context.files.length === 0 && !context.tree) {
+  if (context.files.length === 0 && !context.tree && modules.length === 0) {
     return { kind: "skipped", reason: "empty" };
   }
 
-  const result = await adapter.invoke(ANALYSIS_PROMPT, {
-    projectName: project.name,
-    projectPath: project.path,
-    files: [...context.files, { path: "(arvore de diretorios)", content: context.tree }],
-    timeoutMs: opts.timeoutMs,
-  });
+  const nextModules = { ...index.modules };
+  const invoke = (prompt: string, files: Array<{ path: string; content: string }>) =>
+    adapter.invoke(prompt, {
+      projectName: project.name,
+      projectPath: project.path,
+      files,
+      timeoutMs: opts.timeoutMs,
+    });
+
+  // --- module notes ---
+  for (const mod of staleModules) {
+    const files = await readModuleFiles(project.path, mod);
+    if (files.length === 0) continue;
+
+    let result: AnalysisResult;
+    try {
+      result = await invoke(`${MODULE_PROMPT}\n\nModulo: ${mod.label}`, files);
+    } catch (err) {
+      // One bad module must not abort the whole project; the others and the hub
+      // still get updated, and this module stays stale for the next pass.
+      console.error(`  modulo ${mod.label}: ${(err as Error).message}`);
+      continue;
+    }
+
+    const related = [
+      indexWikilink(project),
+      ...resolveLinks(project, result.links, modules, mod.slug).map((slug) => {
+        const target = modules.find((m) => m.slug === slug);
+        return target ? moduleWikilink(project, target) : "";
+      }),
+    ].filter(Boolean);
+
+    await vault.writeNote(
+      {
+        relPath: moduleNoteRelPath(project, mod.slug),
+        title: `${project.name} · ${mod.label}`,
+        tags: ["sinapse", `project/${project.vaultSubpath}`, "sinapse/modulo"],
+        sourcePaths: mod.files.map((f) => f.relPath),
+        sourceHash: mod.hash,
+        generatedBy: adapter.id,
+        generatedAt: new Date().toISOString(),
+        generatedBody: withRelated(renderAnalysisMarkdown(result), related),
+      },
+      { reconcileStrategy },
+    );
+
+    nextModules[mod.slug] = mod.hash;
+  }
+
+  // --- project hub ---
+  const projectResult = await invoke(PROJECT_PROMPT, [
+    ...context.files,
+    { path: "(arvore de diretorios)", content: context.tree },
+  ]);
+
+  const moduleList =
+    modules.length > 0
+      ? `### Modulos\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
+      : "";
+  const droppedNote =
+    dropped.length > 0
+      ? `\n\n> [!note] ${dropped.length} modulo(s) fora do limite desta analise: ${dropped.join(", ")}`
+      : "";
 
   const outcome = await vault.writeNote(
     {
@@ -74,16 +193,27 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
       sourceHash,
       generatedBy: adapter.id,
       generatedAt: new Date().toISOString(),
-      generatedBody: renderAnalysisMarkdown(result),
+      generatedBody: [renderAnalysisMarkdown(projectResult), moduleList]
+        .filter((p) => p !== "")
+        .join("\n\n") + droppedNote,
     },
     { reconcileStrategy },
   );
 
   await saveProjectIndex(project.id, {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sourceHash,
     lastAnalyzedAt: new Date().toISOString(),
+    modules: nextModules,
   });
 
-  return { kind: "written", status: outcome.status, wrote: outcome.wrote, relPath: outcome.relPath };
+  return {
+    kind: "written",
+    status: outcome.status,
+    wrote: outcome.wrote,
+    relPath: outcome.relPath,
+    modulesAnalyzed: staleModules.length,
+    modulesTotal: modules.length,
+    modulesDropped: dropped,
+  };
 }

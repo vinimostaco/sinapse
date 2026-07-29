@@ -21,7 +21,7 @@ import { runDaemon } from "../daemon/server.js";
 function printHelp(): void {
   console.log(`Uso:
   sinapse                    Onboarding interativo
-  sinapse scan               Escaneia os projetos agora e atualiza o vault
+  sinapse scan [--force]     Atualiza o vault (só o que mudou; --force reanalisa tudo)
   sinapse review             Revisa notas em conflito (aceitar/manter a sua)
   sinapse dashboard          Painel ao vivo do daemon
 
@@ -80,16 +80,18 @@ async function main(): Promise<void> {
       if (requireTTY("O onboarding interativo")) render(<App />);
       return;
 
-    case "scan":
-      // `sinapse scan --dry-run` or any typo used to be ignored and perform a
-      // real, billed analysis of every project anyway.
-      if (rest.length > 0) {
-        console.error(`Argumento desconhecido para \`sinapse scan\`: ${rest.join(" ")}`);
-        console.error("`sinapse scan` nao aceita argumentos — ele analisa todos os projetos habilitados.");
+    case "scan": {
+      // Unknown args used to be ignored while a real, billed analysis ran anyway.
+      const force = rest.includes("--force");
+      const unknown = rest.filter((a) => a !== "--force");
+      if (unknown.length > 0) {
+        console.error(`Argumento desconhecido para \`sinapse scan\`: ${unknown.join(" ")}`);
+        console.error("Uso: sinapse scan [--force]");
         process.exitCode = 1;
         return;
       }
-      return runScan();
+      return runScan({ force });
+    }
 
     case "daemon":
       return handleDaemon(rest[0], rest.slice(1));
