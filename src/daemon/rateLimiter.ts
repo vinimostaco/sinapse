@@ -7,10 +7,18 @@
 export class RateLimiter {
   private readonly invocations: number[] = [];
 
+  private readonly maxPerHour: number;
+
   constructor(
-    private readonly maxPerHour: number,
+    maxPerHour: number,
     private readonly now: () => number = () => Date.now(),
-  ) {}
+  ) {
+    // A non-positive cap would make msUntilNextSlot() read invocations[0] on an
+    // empty array and return NaN, which poisons readyAt so the item can never
+    // become eligible again. Someone setting 0 means "pause", so route them to
+    // `sinapse daemon pause` instead of a silently stuck queue.
+    this.maxPerHour = Number.isFinite(maxPerHour) && maxPerHour > 0 ? Math.floor(maxPerHour) : 1;
+  }
 
   private prune(): void {
     const cutoff = this.now() - 3_600_000;

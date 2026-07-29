@@ -1,7 +1,12 @@
+import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { binaryOnPath, execFileAsync, pathExists } from "./cliProbe.js";
 import type { AdapterDetection, AiEngineAdapter, AnalysisResult, InvokeContext } from "./types.js";
+
+/** An unattended daemon must never wait forever on a wedged CLI. */
+const DEFAULT_TIMEOUT_MS = 5 * 60_000;
+const MAX_STDOUT_BYTES = 32 * 1024 * 1024;
 
 export const claudeCodeAdapter: AiEngineAdapter = {
   id: "claude-code",
@@ -44,14 +49,69 @@ export const claudeCodeAdapter: AiEngineAdapter = {
     const binPath = (await binaryOnPath("claude")) ?? "claude";
     const prompt = buildPrompt(promptSpec, context);
 
-    const { stdout } = await execFileAsync(binPath, ["-p", prompt, "--output-format", "json"], {
+    // The prompt goes over stdin, never argv: a project's inlined files blow
+    // past MAX_ARG_STRLEN (~128KB) and fail with an opaque spawn E2BIG, and
+    // anything on argv is world-readable via /proc/<pid>/cmdline while it runs.
+    const stdout = await runCli(binPath, ["-p", "--output-format", "json"], prompt, {
       cwd: context.projectPath,
-      maxBuffer: 1024 * 1024 * 32,
+      timeoutMs: context.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });
 
     return parseAnalysisOutput(stdout);
   },
 };
+
+function runCli(
+  bin: string,
+  args: string[],
+  input: string,
+  opts: { cwd: string; timeoutMs: number },
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { cwd: opts.cwd, stdio: ["pipe", "pipe", "pipe"] });
+
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+
+    const timer = setTimeout(() => {
+      finish(() => {
+        child.kill("SIGKILL");
+        reject(new Error(`motor de IA nao respondeu em ${Math.round(opts.timeoutMs / 1000)}s`));
+      });
+    }, opts.timeoutMs);
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (stdout.length > MAX_STDOUT_BYTES) return;
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      if (stderr.length > 8192) return;
+      stderr += chunk;
+    });
+
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code) =>
+      finish(() => {
+        if (code === 0) resolve(stdout);
+        else reject(new Error(`motor de IA saiu com codigo ${code}: ${stderr.trim().slice(0, 300)}`));
+      }),
+    );
+
+    // The child may exit before reading everything; EPIPE here is not our problem.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
 
 function buildPrompt(promptSpec: string, context: InvokeContext): string {
   const fileList = context.files.map((f) => `--- ${f.path} ---\n${f.content}`).join("\n\n");
@@ -65,49 +125,61 @@ function buildPrompt(promptSpec: string, context: InvokeContext): string {
 }
 
 /**
- * `claude -p --output-format json` wraps the model's final answer in an
- * envelope ({type, result, ...}) whose exact shape we don't control — unwrap
- * defensively rather than assuming a fixed structure.
+ * Models wrap "JSON only" answers in prose or a ```json fence despite being
+ * told not to. Falling back to the outermost braces salvages a response that
+ * was already paid for instead of throwing away the call.
  */
-/**
- * Models routinely wrap "JSON only" answers in a ```json fence despite being
- * told not to — strip it before parsing rather than relying on prompting alone.
- */
-function stripCodeFence(text: string): string {
-  const fenced = text.trim().match(/^```(?:json)?\r?\n([\s\S]*?)\r?\n```$/);
-  return fenced ? fenced[1] : text;
+function parseLoosely(text: string): unknown {
+  const trimmed = text.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // fall through
+  }
+
+  const fenced = trimmed.match(/```(?:json)?\s*\r?\n([\s\S]*?)\r?\n?```/i);
+  if (fenced) {
+    try {
+      return JSON.parse(fenced[1]);
+    } catch {
+      // fall through
+    }
+  }
+
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    try {
+      return JSON.parse(trimmed.slice(start, end + 1));
+    } catch {
+      // fall through
+    }
+  }
+  return null;
 }
 
 function extractJsonPayload(raw: unknown): unknown {
   if (raw && typeof raw === "object" && "result" in (raw as Record<string, unknown>)) {
     const result = (raw as Record<string, unknown>).result;
-    if (typeof result === "string") {
-      try {
-        return JSON.parse(stripCodeFence(result));
-      } catch {
-        return null;
-      }
-    }
-    return result;
+    return typeof result === "string" ? parseLoosely(result) : result;
   }
   return raw;
 }
 
-function parseAnalysisOutput(stdout: string): AnalysisResult {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(stdout);
-  } catch {
+/** Exported for tests: this is where malformed engine output must be caught. */
+export function parseAnalysisOutput(stdout: string): AnalysisResult {
+  const raw = parseLoosely(stdout);
+  if (raw === null) {
     throw new Error("Nao foi possivel interpretar a saida do motor de IA como JSON.");
   }
 
   const candidate = extractJsonPayload(raw);
-  if (!candidate || typeof candidate !== "object") {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
     throw new Error("Saida do motor de IA nao contem um payload de analise valido.");
   }
 
   const obj = candidate as Record<string, unknown>;
-  const summary = typeof obj.summary === "string" ? obj.summary : "";
+  const summary = typeof obj.summary === "string" ? obj.summary.trim() : "";
   const sections = Array.isArray(obj.sections)
     ? obj.sections
         .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
@@ -115,10 +187,18 @@ function parseAnalysisOutput(stdout: string): AnalysisResult {
           heading: typeof s.heading === "string" ? s.heading : "Notas",
           body: typeof s.body === "string" ? s.body : "",
         }))
+        .filter((s) => s.body.trim() !== "")
     : [];
   const links = Array.isArray(obj.links)
     ? obj.links.filter((l): l is string => typeof l === "string")
     : [];
+
+  // Refuse an empty analysis rather than letting it through: downstream this
+  // would render an empty generated region, overwrite a perfectly good note,
+  // and then be cached as up-to-date so it never self-corrects.
+  if (summary === "" && sections.length === 0) {
+    throw new Error("Motor de IA retornou uma analise vazia — nota preservada.");
+  }
 
   return { summary, sections, links };
 }

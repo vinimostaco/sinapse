@@ -20,6 +20,9 @@ import { RateLimiter } from "./rateLimiter.js";
 import { clearStaleSocket, isDaemonRunning } from "./socket.js";
 import { ProjectWatcher, needsPolling } from "./watcher.js";
 
+const DRAIN_TIMEOUT_MS = 30_000;
+const ANALYSIS_TIMEOUT_MS = 5 * 60_000;
+
 interface ProjectRuntime {
   record: ProjectRecord;
   lastResult: string | null;
@@ -82,6 +85,7 @@ export async function runDaemon(): Promise<void> {
           vault,
           reconcileStrategy: config.reconcileStrategy,
           force: item.reason === "manual",
+          timeoutMs: ANALYSIS_TIMEOUT_MS,
         });
 
         const detail =
@@ -154,6 +158,21 @@ export async function runDaemon(): Promise<void> {
     log("info", `encerrando (${reason})`);
     clearInterval(ticker);
     await watcher.stop();
+    queue.pause();
+
+    // Drain before releasing the socket and pid file. Those two files are how
+    // `daemon start` decides a daemon is already running, so publishing "gone"
+    // while an analysis is still writing to the vault invites a second daemon
+    // to start and race the first one on the same note.
+    const drainDeadline = Date.now() + DRAIN_TIMEOUT_MS;
+    while (queue.snapshot().running.length > 0 && Date.now() < drainDeadline) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const stillRunning = queue.snapshot().running;
+    if (stillRunning.length > 0) {
+      log("warn", `encerrando com ${stillRunning.length} analise(s) ainda em andamento`);
+    }
+
     server.close();
     for (const sub of subscribers) sub.destroy();
     await fs.unlink(DAEMON_SOCKET_PATH).catch(() => {});
@@ -161,10 +180,24 @@ export async function runDaemon(): Promise<void> {
   };
 
   const server = net.createServer((socket) => {
-    const feed = createLineReader(async (line) => {
+    const feed = createLineReader((line) => {
+      // The reader discards the returned promise, so any throw in here would
+      // surface as an unhandled rejection and take the whole daemon down —
+      // `null\n` alone was enough. Contain every failure to its own request.
+      void handleLine(line).catch((err) => {
+        log("error", `ipc: ${(err as Error).message}`);
+      });
+    });
+
+    const handleLine = async (line: string): Promise<void> => {
       let req: DaemonRequest;
       try {
-        req = JSON.parse(line) as DaemonRequest;
+        const parsed: unknown = JSON.parse(line);
+        if (!parsed || typeof parsed !== "object" || typeof (parsed as DaemonRequest).method !== "string") {
+          socket.write(encodeMessage({ id: 0, ok: false, error: "requisicao invalida" }));
+          return;
+        }
+        req = parsed as DaemonRequest;
       } catch {
         socket.write(encodeMessage({ id: 0, ok: false, error: "JSON invalido" }));
         return;
@@ -201,12 +234,12 @@ export async function runDaemon(): Promise<void> {
           break;
         case "shutdown":
           reply("encerrando");
-          setTimeout(() => void shutdown("comando"), 50);
+          setTimeout(() => void shutdown("comando").then(() => process.exit(0)), 50);
           break;
         default:
           socket.write(encodeMessage({ id: (req as { id: number }).id, ok: false, error: "metodo desconhecido" }));
       }
-    });
+    };
 
     socket.setEncoding("utf8");
     socket.on("data", feed);

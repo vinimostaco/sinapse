@@ -55,6 +55,10 @@ export function DashboardApp(): React.ReactElement {
           void refresh();
         });
         await refresh();
+        // The component may already have unmounted while this async chain was
+        // in flight; installing the interval then would outlive the cleanup and
+        // keep the process alive with no UI.
+        if (cancelled) return;
         timer = setInterval(refresh, 3000);
       })
       .catch((err) => {

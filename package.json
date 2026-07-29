@@ -7,7 +7,7 @@
   "scripts": {
     "build": "bun scripts/build-binary.ts ./dist/sinapse",
     "dev": "bun src/cli/bin.tsx",
-    "test": "bun test",
+    "test": "SINAPSE_HOME=\"$(mktemp -d)/sinapse\" bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

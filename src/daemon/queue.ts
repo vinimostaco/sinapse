@@ -60,8 +60,18 @@ export class ScanQueue {
       // Coalesce: one pending entry per project. A watch event pushes the
       // debounce window out so a burst of saves yields a single analysis; a
       // manual request promotes the item and drops the wait entirely.
-      if (reason === "manual") existing.reason = "manual";
-      existing.readyAt = readyAt;
+      if (reason === "manual") {
+        existing.reason = "manual";
+        existing.readyAt = now;
+      } else {
+        // Math.max, not assignment: a watch event must extend the debounce
+        // window but must never cancel a failure backoff or a rate-limit
+        // push-out, or a user who keeps typing burns all retries in seconds.
+        existing.readyAt = Math.max(existing.readyAt, readyAt);
+      }
+      // New work resets the retry budget: failures earned by an older,
+      // unrelated change must not consume this change's attempts.
+      existing.attempts = 0;
       if (changedPath && existing.changedPaths.length < MAX_CHANGED_PATHS) {
         if (!existing.changedPaths.includes(changedPath)) existing.changedPaths.push(changedPath);
       }
@@ -104,7 +114,7 @@ export class ScanQueue {
     if (this.paused) return;
 
     const started: Array<Promise<void>> = [];
-    while (this.running.size + started.length < this.opts.concurrency) {
+    while (this.running.size < this.opts.concurrency) {
       const now = this.now();
       const idx = this.items.findIndex(
         (i) => i.readyAt <= now && !this.running.has(i.projectId),
@@ -151,7 +161,20 @@ export class ScanQueue {
       });
       if (willRetry) {
         const backoff = BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
-        this.items.push({ ...item, attempts, readyAt: this.now() + backoff });
+        const readyAt = this.now() + backoff;
+        // A change may have been enqueued while this ran; merging into it keeps
+        // the one-entry-per-project invariant. Two entries would mean two paid
+        // analyses of the same project, one of them forced.
+        const pending = this.items.find((i) => i.projectId === item.projectId);
+        if (pending) {
+          pending.attempts = attempts;
+          pending.readyAt = Math.max(pending.readyAt, readyAt);
+          for (const p of item.changedPaths) {
+            if (!pending.changedPaths.includes(p)) pending.changedPaths.push(p);
+          }
+        } else {
+          this.items.push({ ...item, attempts, readyAt });
+        }
       }
     } finally {
       this.running.delete(item.projectId);
@@ -172,7 +195,26 @@ export class ScanQueue {
       const raw = await fs.readFile(QUEUE_STATE_PATH, "utf8");
       const parsed = JSON.parse(raw) as { items?: QueueItem[] };
       const items = Array.isArray(parsed.items) ? parsed.items : [];
-      this.items = items.filter((i) => typeof i.projectId === "string");
+      const seen = new Set<string>();
+      this.items = [];
+      for (const item of items) {
+        if (!item || typeof item.projectId !== "string") continue;
+        if (seen.has(item.projectId)) continue;
+        seen.add(item.projectId);
+        // Normalize every field: a hand-edited or truncated queue file must not
+        // be able to crash the daemon (missing changedPaths) or silently drop
+        // work (NaN attempts never satisfies attempts < MAX_ATTEMPTS).
+        this.items.push({
+          projectId: item.projectId,
+          reason: item.reason === "manual" || item.reason === "startup" ? item.reason : "watch",
+          enqueuedAt: Number.isFinite(item.enqueuedAt) ? item.enqueuedAt : this.now(),
+          readyAt: Number.isFinite(item.readyAt) ? item.readyAt : this.now(),
+          attempts: Number.isFinite(item.attempts) ? item.attempts : 0,
+          changedPaths: Array.isArray(item.changedPaths)
+            ? item.changedPaths.filter((p): p is string => typeof p === "string")
+            : [],
+        });
+      }
       return this.items.length;
     } catch {
       return 0;

@@ -2,8 +2,8 @@ import path from "node:path";
 import type { AiEngineAdapter } from "../adapters/types.js";
 import type { VaultBackend } from "../vault/types.js";
 import { renderAnalysisMarkdown } from "../vault/templates.js";
+import { computeSourceFingerprint } from "./fingerprint.js";
 import { gatherProjectContext } from "./gatherContext.js";
-import { sha256 } from "./hash.js";
 import { loadProjectIndex, saveProjectIndex } from "./projectIndex.js";
 import type { ProjectRecord, ReconcileStrategy } from "./types.js";
 
@@ -24,6 +24,7 @@ export interface AnalyzeOptions {
   reconcileStrategy: ReconcileStrategy;
   /** Re-analyze even when the source hash is unchanged (manual `sinapse scan`). */
   force?: boolean;
+  timeoutMs?: number;
 }
 
 export function projectNoteRelPath(project: ProjectRecord): string {
@@ -38,13 +39,10 @@ export function projectNoteRelPath(project: ProjectRecord): string {
 export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutcome> {
   const { project, adapter, vault, reconcileStrategy } = opts;
 
-  const context = await gatherProjectContext(project.path);
-  if (context.files.length === 0 && !context.tree) {
-    return { kind: "skipped", reason: "empty" };
-  }
-
-  const sourceHash = sha256(context.tree + context.files.map((f) => f.path + f.content).join("\n"));
   const relPath = projectNoteRelPath(project);
+  // Fingerprint first: it is cheap next to a billed AI call, and it is what
+  // decides whether the call happens at all.
+  const sourceHash = await computeSourceFingerprint(project.path);
 
   if (!opts.force) {
     const index = await loadProjectIndex(project.id);
@@ -55,10 +53,16 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     }
   }
 
+  const context = await gatherProjectContext(project.path);
+  if (context.files.length === 0 && !context.tree) {
+    return { kind: "skipped", reason: "empty" };
+  }
+
   const result = await adapter.invoke(ANALYSIS_PROMPT, {
     projectName: project.name,
     projectPath: project.path,
     files: [...context.files, { path: "(arvore de diretorios)", content: context.tree }],
+    timeoutMs: opts.timeoutMs,
   });
 
   const outcome = await vault.writeNote(

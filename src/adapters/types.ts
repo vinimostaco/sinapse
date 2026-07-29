@@ -25,6 +25,8 @@ export interface InvokeContext {
   projectName: string;
   projectPath: string;
   files: Array<{ path: string; content: string }>;
+  /** Hard deadline for the call; adapters must not block a daemon forever. */
+  timeoutMs?: number;
 }
 
 export interface AiEngineAdapter {

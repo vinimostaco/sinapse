@@ -20,6 +20,7 @@ interface Props<T> {
  */
 export function MultiSelect<T>({ items, onSubmit }: Props<T>): React.ReactElement {
   const [cursor, setCursor] = useState(0);
+  const [warned, setWarned] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(
     () => new Set(items.flatMap((item, i) => (item.defaultSelected ? [i] : []))),
   );
@@ -39,6 +40,13 @@ export function MultiSelect<T>({ items, onSubmit }: Props<T>): React.ReactElemen
       setSelected((prev) => (prev.size === items.length ? new Set<number>() : new Set(items.map((_, i) => i))));
     }
     if (key.return) {
+      // Submitting nothing would write an empty projects.json and every later
+      // command would tell the user to run onboarding again — a loop with no
+      // visible cause. Make the requirement explicit instead.
+      if (selected.size === 0) {
+        setWarned(true);
+        return;
+      }
       onSubmit(items.filter((_, i) => selected.has(i)).map((item) => item.value));
     }
   });
@@ -46,12 +54,15 @@ export function MultiSelect<T>({ items, onSubmit }: Props<T>): React.ReactElemen
   return (
     <Box flexDirection="column">
       {items.map((item, i) => (
-        <Text key={item.label} color={i === cursor ? "cyan" : undefined}>
+        <Text key={`${i}-${item.label}`} color={i === cursor ? "cyan" : undefined}>
           {i === cursor ? "> " : "  "}[{selected.has(i) ? "x" : " "}] {item.label}
           {item.hint ? `  ${item.hint}` : ""}
         </Text>
       ))}
-      <Box marginTop={1}>
+      <Box marginTop={1} flexDirection="column">
+        {warned && selected.size === 0 ? (
+          <Text color="yellow">Selecione ao menos um projeto (espaco) antes de confirmar.</Text>
+        ) : null}
         <Text dimColor>espaco: selecionar · a: alternar tudo · enter: confirmar</Text>
       </Box>
     </Box>

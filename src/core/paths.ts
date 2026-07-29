@@ -1,7 +1,16 @@
 import os from "node:os";
 import path from "node:path";
 
-export const SINAPSE_HOME = path.join(os.homedir(), ".sinapse");
+/**
+ * State directory, overridable via SINAPSE_HOME.
+ *
+ * The override exists so the test suite (and anyone wanting a second profile)
+ * can point somewhere else: these are module-level constants resolved at import
+ * time, so redirecting HOME from inside a test file is already too late and the
+ * suite would write into the real ~/.sinapse — which a running daemon then
+ * picked up as genuine queued work.
+ */
+export const SINAPSE_HOME = process.env.SINAPSE_HOME ?? path.join(os.homedir(), ".sinapse");
 export const CONFIG_PATH = path.join(SINAPSE_HOME, "config.json");
 export const STATE_DIR = path.join(SINAPSE_HOME, "state");
 export const PROJECTS_STATE_PATH = path.join(STATE_DIR, "projects.json");

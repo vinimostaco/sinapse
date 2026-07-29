@@ -144,6 +144,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           <Box flexDirection="column">
             <Text color="yellow">Nenhum projeto encontrado em {step.root}.</Text>
             <Text dimColor>Marcadores procurados: .git, package.json, pyproject.toml, go.mod, Cargo.toml, etc.</Text>
+            <FailAndExit exit={exit} />
           </Box>
         );
       }
@@ -213,6 +214,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
               Instale/configure uma CLI suportada (ex: Claude Code) ou defina uma env var de API key
               (ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY) e rode `sinapse` novamente.
             </Text>
+            <FailAndExit exit={exit} />
           </Box>
         );
       }
@@ -248,7 +250,12 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
       );
 
     case "error":
-      return <Text color="red">Erro: {step.message}</Text>;
+      return (
+        <Box flexDirection="column">
+          <Text color="red">Erro: {step.message}</Text>
+          <FailAndExit exit={exit} />
+        </Box>
+      );
   }
 }
 
@@ -289,6 +296,19 @@ function renderVaultChoice(ctx: Ctx, setStep: (s: Step) => void): React.ReactEle
 
 function ExitOnMount({ exit }: { exit: () => void }): null {
   useEffect(() => {
+    exit();
+  }, [exit]);
+  return null;
+}
+
+/**
+ * Terminal failure states used to render and then just sit there: Ink keeps the
+ * process alive on a raw-mode TTY, so the user's terminal hung until Ctrl+C and
+ * the command still exited 0.
+ */
+function FailAndExit({ exit }: { exit: () => void }): null {
+  useEffect(() => {
+    process.exitCode = 1;
     exit();
   }, [exit]);
   return null;

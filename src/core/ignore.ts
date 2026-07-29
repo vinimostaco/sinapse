@@ -2,8 +2,35 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_IGNORE_DIRS } from "./projectMarkers.js";
 
+/**
+ * Churny or machine-generated dot directories. Watching .git in particular
+ * would fire on every git operation and re-trigger analyses endlessly.
+ */
+const ALWAYS_IGNORED_DOT_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".cache",
+  ".venv",
+  ".tox",
+  ".mypy_cache",
+  ".pytest_cache",
+  ".ruff_cache",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".parcel-cache",
+  ".gradle",
+  ".idea",
+  ".vscode",
+  ".sinapse",
+]);
+
 interface Rule {
-  regex: RegExp;
+  /** Matches the path itself. */
+  self: RegExp;
+  /** Matches anything nested under the path. */
+  descendant: RegExp;
   negated: boolean;
   dirOnly: boolean;
 }
@@ -25,9 +52,15 @@ function compile(pattern: string): Rule | null {
   const dirOnly = p.endsWith("/");
   if (dirOnly) p = p.slice(0, -1);
 
-  const anchored = p.startsWith("/");
-  if (anchored) p = p.slice(1);
+  const leadingSlash = p.startsWith("/");
+  if (leadingSlash) p = p.slice(1);
   if (!p) return null;
+  // Real gitignore semantics: a pattern containing a slash anywhere (not just
+  // a leading one) is relative to the ignore file, not matched at any depth.
+  // Without this, `docs/build` would also ignore `packages/site/docs/build`,
+  // and `src/lib` would swallow `vendor-x/src/lib` — over-ignoring means real
+  // source edits silently stop triggering scans.
+  const anchored = leadingSlash || p.includes("/");
 
   const body = p
     .split("/")
@@ -45,7 +78,12 @@ function compile(pattern: string): Rule | null {
 
   // An unanchored pattern matches at any depth, mirroring gitignore.
   const prefix = anchored ? "^" : "^(?:.*/)?";
-  return { regex: new RegExp(`${prefix}${body}(?:/.*)?$`), negated, dirOnly };
+  return {
+    self: new RegExp(`${prefix}${body}$`),
+    descendant: new RegExp(`${prefix}${body}/.*$`),
+    negated,
+    dirOnly,
+  };
 }
 
 async function readPatterns(filePath: string): Promise<string[]> {
@@ -72,13 +110,22 @@ export async function createIgnoreMatcher(projectPath: string): Promise<IgnoreMa
 
     const segments = rel.split("/");
     if (segments.some((s) => DEFAULT_IGNORE_DIRS.has(s))) return true;
-    if (segments.some((s) => s.startsWith(".") && s !== "." && s !== "..")) return true;
+    // Only well-known dot directories are hardcoded. Ignoring every dotted
+    // segment meant .github/workflows, .config/ and any dotfiles repo were
+    // invisible to the watcher — for some projects, that is the whole project.
+    if (segments.some((s) => ALWAYS_IGNORED_DOT_DIRS.has(s))) return true;
 
     // Last matching rule wins, so a later "!keep-me" can rescue a file.
     let ignored = false;
     for (const rule of rules) {
-      if (rule.dirOnly && !isDirectory && !rule.regex.test(rel)) continue;
-      if (rule.regex.test(rel)) ignored = !rule.negated;
+      // A trailing-slash rule targets directories: `build/` ignores the build
+      // directory and everything under it, but not a file named `build` at any
+      // depth. Matching self and descendant separately is what makes that
+      // distinction expressible.
+      const matches = rule.dirOnly
+        ? (isDirectory && rule.self.test(rel)) || rule.descendant.test(rel)
+        : rule.self.test(rel) || rule.descendant.test(rel);
+      if (matches) ignored = !rule.negated;
     }
     return ignored;
   };
