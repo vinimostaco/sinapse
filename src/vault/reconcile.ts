@@ -46,8 +46,16 @@ export function reconcileNote(
   const userMarkdown = extractRegion(body, "user");
   const userEditedGeneratedRegion =
     storedNoteHash !== undefined && storedNoteHash !== currentGeneratedHash;
+  // Once a note is in conflict or user-override, its generated region belongs
+  // to the user until `sinapse review` says otherwise. This flag can't be
+  // derived from note_hash alone: writing a conflict re-anchors note_hash to
+  // the user's own text, which would make the very next scan mistake the note
+  // for untouched-and-safe and overwrite exactly what we set out to protect.
+  const status = frontmatter?.sinapse?.status;
+  const noteIsUserOwned = status === "user-override" || status === "conflict";
+  const mustPropose = userEditedGeneratedRegion || noteIsUserOwned;
 
-  if (reconcileStrategy === "auto" || !userEditedGeneratedRegion) {
+  if (reconcileStrategy === "auto" || !mustPropose) {
     if (newGeneratedHash === currentGeneratedHash) {
       // Nothing actually changed — return the file byte-for-byte so the
       // caller can skip the write instead of bumping generated_at on every
@@ -72,6 +80,13 @@ export function reconcileNote(
     // Regenerated content is identical to what's already there (e.g. the
     // user's edit happened to converge back) — nothing to propose.
     return { status: "user-override", content: existingRaw };
+  }
+
+  const existingProposed = extractRegion(body, "proposed");
+  if (existingProposed !== null && existingProposed.trim() === input.generatedBody.trim()) {
+    // The same proposal is already pending review — leave the file untouched
+    // so a watching daemon doesn't rewrite conflicted notes on every scan.
+    return { status: "conflict", content: existingRaw };
   }
 
   // Hand-edited region + changed source: never overwrite. Keep the existing

@@ -14,7 +14,18 @@ export interface SinapseConfig {
   };
   reconcileStrategy: ReconcileStrategy;
   concurrency: number;
+  /** Optional so configs written by earlier versions keep loading. */
+  daemon?: {
+    debounceMs?: number;
+    maxInvocationsPerHour?: number;
+  };
 }
+
+export const DAEMON_DEFAULTS = {
+  debounceMs: 5000,
+  maxInvocationsPerHour: 30,
+  tickIntervalMs: 1000,
+} as const;
 
 export interface ProjectRecord {
   id: string;

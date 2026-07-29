@@ -12,8 +12,15 @@ bun run dev          # roda o onboarding direto do TypeScript
 bun run build        # gera o binario autocontido em ./dist/sinapse
 bun run typecheck    # checagem de tipos (tsc --noEmit)
 
-./dist/sinapse       # onboarding interativo
-./dist/sinapse scan  # escaneia os projetos e atualiza o vault
+./dist/sinapse                 # onboarding interativo
+./dist/sinapse scan            # escaneia os projetos agora
+./dist/sinapse review          # revisa notas em conflito
+./dist/sinapse dashboard       # painel ao vivo do daemon
+
+./dist/sinapse daemon start    # roda em background observando os projetos
+./dist/sinapse daemon status   # estado, fila e projetos observados
+./dist/sinapse daemon stop
+./dist/sinapse daemon install  # unit systemd --user (opcional)
 ```
 
 O build produz um executável único que não exige Node instalado na máquina.

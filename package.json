@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "chokidar": "^5.0.0",
     "ink": "^5.0.1",
     "ink-select-input": "^6.0.1",
     "ink-text-input": "^6.0.0",

@@ -2,48 +2,119 @@
 import React from "react";
 import { render } from "ink";
 import { App } from "./App.js";
+import { DashboardApp } from "./DashboardApp.js";
+import { ReviewApp } from "./ReviewApp.js";
 import { runScan } from "./commands/scan.js";
+import {
+  daemonInstall,
+  daemonLogs,
+  daemonPause,
+  daemonResume,
+  daemonScan,
+  daemonStart,
+  daemonStatus,
+  daemonStop,
+} from "./commands/daemon.js";
+import { loadConfig } from "../core/config.js";
+import { runDaemon } from "../daemon/server.js";
 
 function printHelp(): void {
-  console.log("Uso:");
-  console.log("  sinapse         Inicia o onboarding interativo");
-  console.log("  sinapse scan    Escaneia os projetos habilitados e atualiza o vault");
-  console.log("  sinapse help    Mostra esta mensagem");
+  console.log(`Uso:
+  sinapse                    Onboarding interativo
+  sinapse scan               Escaneia os projetos agora e atualiza o vault
+  sinapse review             Revisa notas em conflito (aceitar/manter a sua)
+  sinapse dashboard          Painel ao vivo do daemon
+
+  sinapse daemon start       Inicia o daemon em background
+  sinapse daemon stop        Encerra o daemon
+  sinapse daemon status      Mostra estado, fila e projetos observados
+  sinapse daemon scan        Pede um scan imediato ao daemon
+  sinapse daemon pause       Suspende o processamento da fila
+  sinapse daemon resume      Retoma o processamento
+  sinapse daemon logs [n]    Mostra as ultimas n linhas do log (padrao 50)
+  sinapse daemon install     Instala unit systemd --user para iniciar na sessao
+  sinapse daemon run         Roda o daemon em primeiro plano (uso interno)
+
+  sinapse help               Mostra esta mensagem`);
+}
+
+function requireTTY(what: string): boolean {
+  if (process.stdin.isTTY) return true;
+  console.error(`${what} precisa rodar em um terminal (TTY).`);
+  process.exitCode = 1;
+  return false;
+}
+
+async function handleDaemon(sub: string | undefined, rest: string[]): Promise<void> {
+  switch (sub) {
+    case "start":
+      return daemonStart();
+    case "stop":
+      return daemonStop();
+    case "status":
+      return daemonStatus();
+    case "scan":
+      return daemonScan(rest[0]);
+    case "pause":
+      return daemonPause();
+    case "resume":
+      return daemonResume();
+    case "logs":
+      return daemonLogs(Number(rest[0]) || 50);
+    case "install":
+      return daemonInstall();
+    case "run":
+      return runDaemon();
+    default:
+      console.error(`Subcomando desconhecido: sinapse daemon ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
 }
 
 async function main(): Promise<void> {
-  const command = process.argv[2];
+  const [command, ...rest] = process.argv.slice(2);
 
-  if (command === "scan") {
-    await runScan();
-    return;
+  switch (command) {
+    case undefined:
+      if (requireTTY("O onboarding interativo")) render(<App />);
+      return;
+
+    case "scan":
+      return runScan();
+
+    case "daemon":
+      return handleDaemon(rest[0], rest.slice(1));
+
+    case "review": {
+      const config = await loadConfig();
+      if (!config) {
+        console.error("Nenhuma configuracao encontrada. Rode `sinapse` primeiro.");
+        process.exitCode = 1;
+        return;
+      }
+      if (requireTTY("A revisao interativa")) render(<ReviewApp vaultPath={config.vault.path} />);
+      return;
+    }
+
+    case "dashboard":
+      if (requireTTY("O dashboard")) render(<DashboardApp />);
+      return;
+
+    case "help":
+    case "--help":
+    case "-h":
+      printHelp();
+      return;
+
+    default:
+      console.error(`Comando desconhecido: ${command}\n`);
+      printHelp();
+      process.exitCode = 1;
   }
-
-  if (command === "help" || command === "--help" || command === "-h") {
-    printHelp();
-    return;
-  }
-
-  if (command) {
-    console.error(`Comando desconhecido: ${command}\n`);
-    printHelp();
-    process.exitCode = 1;
-    return;
-  }
-
-  if (!process.stdin.isTTY) {
-    console.error(
-      "O onboarding interativo do Sinapse precisa rodar em um terminal (TTY).\n" +
-        "Rode `sinapse scan` depois de configurar ~/.sinapse/config.json manualmente.",
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  render(<App />);
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(err instanceof Error ? err.message : err);
   process.exitCode = 1;
 });
