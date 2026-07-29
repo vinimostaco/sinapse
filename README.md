@@ -1,0 +1,29 @@
+# Sinapse
+
+Um cérebro persistente para IAs de código: um processo em background que entende os
+projetos da sua máquina e mantém um vault do Obsidian como fonte da verdade sobre cada
+codebase, atualizado conforme o código muda.
+
+## Uso
+
+```bash
+bun install
+bun run dev          # roda o onboarding direto do TypeScript
+bun run build        # gera o binario autocontido em ./dist/sinapse
+bun run typecheck    # checagem de tipos (tsc --noEmit)
+
+./dist/sinapse       # onboarding interativo
+./dist/sinapse scan  # escaneia os projetos e atualiza o vault
+```
+
+O build produz um executável único que não exige Node instalado na máquina.
+
+## Documentação
+
+Veja:
+
+- [`specs/constitution.md`](specs/constitution.md) — princípios não-negociáveis do projeto.
+- [`specs/001-sinapse-core/spec.md`](specs/001-sinapse-core/spec.md) — o quê e por quê.
+- [`specs/001-sinapse-core/plan.md`](specs/001-sinapse-core/plan.md) — arquitetura técnica.
+- [`specs/001-sinapse-core/research.md`](specs/001-sinapse-core/research.md) — decisões e
+  alternativas descartadas.

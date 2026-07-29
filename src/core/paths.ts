@@ -1,0 +1,23 @@
+import os from "node:os";
+import path from "node:path";
+
+export const SINAPSE_HOME = path.join(os.homedir(), ".sinapse");
+export const CONFIG_PATH = path.join(SINAPSE_HOME, "config.json");
+export const STATE_DIR = path.join(SINAPSE_HOME, "state");
+export const PROJECTS_STATE_PATH = path.join(STATE_DIR, "projects.json");
+export const QUEUE_STATE_PATH = path.join(STATE_DIR, "queue.json");
+export const LOGS_DIR = path.join(SINAPSE_HOME, "logs");
+export const ADAPTERS_DIR = path.join(SINAPSE_HOME, "adapters");
+export const DETECTION_CACHE_PATH = path.join(ADAPTERS_DIR, "detection-cache.json");
+export const DAEMON_SOCKET_PATH = path.join(SINAPSE_HOME, "daemon.sock");
+export const DAEMON_PID_PATH = path.join(SINAPSE_HOME, "daemon.pid");
+
+export const DEFAULT_VAULT_PATH = path.join(os.homedir(), "SinapseVault");
+
+export function projectStateDir(projectId: string): string {
+  return path.join(STATE_DIR, projectId);
+}
+
+export function projectIndexPath(projectId: string): string {
+  return path.join(projectStateDir(projectId), "index.json");
+}

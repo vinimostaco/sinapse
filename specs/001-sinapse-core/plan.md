@@ -1,0 +1,207 @@
+# Plano técnico: Sinapse Core (001)
+
+Implementa os requisitos de [`spec.md`](spec.md) respeitando a
+[constituição](../constitution.md). Nenhum código é escrito nesta rodada — este documento
+descreve a arquitetura que guiará a Fase 1 em diante.
+
+## Componentes
+
+- **CLI/UI (`sinapse`, Ink)**: wizards de onboarding, setup de vault, escolha de motor de
+  IA, dashboard de status, comandos de controle do daemon, tela de revisão de conflitos.
+- **Core lib**: scanner de projetos, registro de adapters de motor de IA, vault
+  writer/reconciler, lógica de fila/estado. Compartilhada entre o modo one-shot (CLI
+  direta) e o daemon.
+- **Daemon (`sinapsed`)**: processo de longa duração que hospeda o watcher de arquivos, a
+  fila de análise e o core lib; expõe controle via IPC.
+- **Config & state store**: `~/.sinapse/`.
+
+Um único pacote com módulos internos (`src/core`, `src/adapters`, `src/vault`,
+`src/cli`, `src/daemon`) — sem monorepo prematuro; workspaces só fariam sentido se
+houvesse um segundo consumidor real do `core`.
+
+## Toolchain e distribuição
+
+**Bun** é o runtime de desenvolvimento e a ferramenta de build; `bun build --compile`
+gera um executável único e autocontido (`dist/sinapse`), sem exigir Node instalado na
+máquina do usuário — propriedade valiosa para uma ferramenta que roda em background e
+precisa sobreviver a trocas de versão de Node do usuário. `tsc --noEmit` continua sendo
+usado só para checagem de tipos (o Bun não typecheca).
+
+O código usa exclusivamente APIs `node:` builtin, então permanece compatível com Node —
+a escolha do Bun é de empacotamento, não de lock-in de runtime.
+
+Ressalva registrada: o binário tem ~99MB, porque embute o runtime do Bun. Distribuir
+Linux/macOS/Windows significa ~300MB de artefatos de release. O trade-off foi aceito em
+favor de instalação sem dependências.
+
+Detalhe de build necessário: o Ink importa `react-devtools-core` estaticamente (usado só
+quando `DEV=true`). Isso quebra o `--compile`; `scripts/build-binary.ts` resolve o módulo
+para um stub inerte via plugin do bundler — `--external` não serve, pois só adia a falha
+para o runtime.
+
+## Modelo de comunicação
+
+- **Fase 1 (sem daemon)**: a CLI roda o core lib in-process, de forma síncrona. Não há o
+  que um cliente falaria com um servidor ainda.
+- **Fase 2 em diante**: a CLI vira cliente do daemon para controle/observabilidade
+  (start/stop/status/logs/dashboard/fila de revisão), via socket Unix local
+  (`~/.sinapse/daemon.sock`, permissões `0600`), protocolo request/response estilo
+  JSON-RPC newline-delimited, mais um modo de subscribe/stream de eventos para o
+  dashboard ao vivo. A CLI continua podendo rodar um scan one-shot in-process mesmo com o
+  daemon ativo (útil para uso manual/CI sem depender do processo em background).
+- Rejeitado: processo único monolítico sem separação CLI/daemon (não atende start/stop/
+  status independentes). Rejeitado: servidor HTTP (superfície desnecessária — porta,
+  autenticação — para uma ferramenta local de um único usuário).
+
+## Adapters de motor de IA
+
+Interface conceitual: `id`, `displayName`, `detect()` → `{installed, version?,
+authStatus?, confidence, canIncurCost}`, `invoke(promptSpec, context)` → saída
+estruturada.
+
+Registro ordenado e plugável de adapters candidatos:
+- **ClaudeCodeAdapter**: binário `claude` no PATH e/ou diretório `~/.claude`. Referência
+  de implementação (confirmado disponível no ambiente de desenvolvimento atual).
+  Invocação via modo não-interativo/print (`claude -p "<prompt>" --output-format json`).
+- **GeminiCLIAdapter**: binário `gemini` / `~/.gemini`.
+- **CodexAdapter**: binário `codex` / `~/.codex`.
+- **OllamaAdapter**: binário `ollama` + probe do servidor local (`localhost:11434`) —
+  única opção totalmente local, relevante para projetos sensíveis à privacidade.
+- **GitHubCopilotCLIAdapter**: via extensão `gh copilot` (`gh` precisa estar presente e
+  com a extensão instalada).
+- **DirectAPIKeyAdapter** (fallback): lê `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` /
+  `GOOGLE_API_KEY` e chama o SDK do provedor diretamente, atrás da mesma interface.
+  Prioridade mais baixa; se houver mais de uma key, pergunta ao usuário qual usar.
+
+Cada adapter expõe `canIncurCost` para o dashboard avisar sobre chamadas não supervisionadas
+com custo real. Toda invocação usa array de argumentos, nunca string de shell (princípio 5
+da constituição). Novos adapters são um arquivo implementando `detect()`/`invoke()`,
+auto-registrado — pensado para a Fase 3.
+
+**Contrato de saída**: o motor de IA retorna JSON estruturado (`{summary, sections, links}`),
+não markdown livre. O Sinapse renderiza o markdown final a partir de um template próprio —
+isso desacopla a "criatividade" da IA da formatação/hash/reconciliação, o que é o que
+viabiliza a reconciliação por hash descrita abaixo.
+
+## Vault writer / reconciliação
+
+Este é o problema central do produto: notas são geradas por IA mas também editáveis à mão.
+
+**Layout no vault**, por projeto habilitado, sob `Sinapse/<projeto>/`:
+- `_index.md` — hub do projeto, linka para todas as notas de módulo.
+- `Architecture.md` — visão de arquitetura de alto nível.
+- `Modules/<caminho-do-módulo>.md` — uma nota por módulo/diretório (granularidade em
+  diretórios, não por arquivo, para manter o vault navegável em projetos grandes).
+
+**Frontmatter por nota**:
+```yaml
+sinapse:
+  managed: true
+  source_paths: ["src/foo/bar.ts", "src/foo/baz.ts"]
+  source_hash: "sha256:..."
+  note_hash: "sha256:..."
+  generated_at: "2026-07-29T10:00:00Z"
+  generated_by: "claude-code"
+  status: current | stale | conflict | user-override
+  schema_version: 1
+tags: [sinapse, project/<nome>]
+```
+
+**Regiões delimitadas no corpo da nota**:
+- `<!-- sinapse:generated:start/end -->` — única região reescrita automaticamente.
+- `<!-- sinapse:user:start/end -->` — nunca tocada, sempre preservada.
+- `<!-- sinapse:proposed:start/end -->` — inserida só quando há conflito.
+
+**Máquina de estados na regeneração**:
+1. Compara hash da região gerada atual com `note_hash` salvo.
+2. **Bate** (usuário não editou desde a última geração) → regenera automaticamente,
+   silencioso, `status: current`. Caminho comum, sem fricção.
+3. **Não bate** (usuário editou a região gerada à mão) → não sobrescreve. Insere bloco
+   `sinapse:proposed` com o novo conteúdo gerado + um callout explicando o conflito,
+   `status: conflict`. Fica no próprio arquivo (não em um arquivo-sombra separado) —
+   nativo do Obsidian, fácil de comparar/mesclar no editor normal.
+4. `sinapse review` (Ink, Fase 2) lista todas as notas em `conflict`; usuário aceita
+   (promove proposto → gerado), rejeita (descarta proposto, `status: user-override`) ou
+   mescla manualmente.
+5. Config opcional `reconcileStrategy: auto` para quem nunca edita a região gerada e
+   quer sobrescrita sem fricção — documentado explicitamente como uma opção com perda.
+
+Cache local (`~/.sinapse/state/<projeto>/index.json`) existe só por performance de scan —
+descartável e reconstruível a partir do frontmatter das notas; o vault continua sendo a
+fonte durável (princípio 1). Links `[[wikilink]]` entre notas relacionadas aproveitam o
+grafo nativo do Obsidian para visualizar a "rede" do código — a materialização mais direta
+da metáfora "sinapse".
+
+`VaultBackend` é definido como interface desde a Fase 1, mesmo com uma única implementação
+(Obsidian), para que a Fase 3 (outros backends) seja aditiva em vez de reescrita.
+
+## Watcher & atualização incremental
+
+- Biblioteca: `chokidar`.
+- **Ressalva WSL documentada**: `inotify` não propaga em paths montados do Windows
+  (`/mnt/c/...`) — precisa de fallback `usePolling` (mais custoso) para projetos nesses
+  caminhos; projetos em filesystem nativo Linux/macOS usam inotify normalmente.
+- Filtros: respeita `.gitignore` + `.sinapseignore` própria; ignora por padrão
+  `node_modules`, `.git`, `dist`, `build`, `__pycache__`, etc.; ignora a própria pasta do
+  vault se estiver aninhada dentro de um projeto observado (evita loop de feedback).
+- Detecção de mudança por **hash de conteúdo**, não mtime (mtime não é confiável entre
+  editores/checkouts/ferramentas de sync que tocam timestamp sem mudar conteúdo).
+- **Debounce/fila**: debounce por arquivo (2-5s) → agregação por projeto → fila global com
+  concorrência configurável (default 1-2 chamadas de IA simultâneas), persistida em
+  `~/.sinapse/state/queue.json` para sobreviver a reinício do daemon. Requisições manuais
+  (`sinapse scan`) têm prioridade sobre as disparadas pelo watcher. Falhas têm retry
+  limitado com backoff, depois viram estado de erro visível no dashboard.
+- **Detecção de "projeto"**: caminhada limitada a partir de raízes configuráveis
+  (nunca o disco inteiro por padrão — princípio 6). Marcadores de projeto em um registro
+  plugável (mesmo padrão dos adapters de IA): `.git`, `package.json`,
+  `pyproject.toml`/`setup.py`, `go.mod`, `Cargo.toml`, `pom.xml`, `.csproj`, `Gemfile`,
+  `composer.json`. Para de descer ao encontrar uma raiz de projeto, exceto quando
+  reconhece marcadores de monorepo/workspace (`pnpm-workspace.yaml`, `lerna.json`, campo
+  `workspaces`), que surfaçam sub-pacotes como projetos filhos. Os dois modos de
+  onboarding ("qualquer projeto" vs "selecionar") convergem no mesmo picker Ink,
+  diferindo só na seleção default e nas raízes de busca.
+
+## Config/state (`~/.sinapse/`)
+
+```
+~/.sinapse/
+  config.json              # motor de IA, caminho do vault, raízes de scan,
+                            # ignore patterns, reconcileStrategy, concorrência
+  daemon.pid
+  daemon.sock
+  logs/{daemon.log, cli.log}
+  state/
+    projects.json           # projetos habilitados: {id, path, name, enabledAt,
+                             #   vaultSubpath, lastFullScan}
+    queue.json               # fila persistida (pendente/em andamento)
+    <project-id>/index.json  # cache de performance: path->hash, note->hash, last scan
+  adapters/detection-cache.json   # resultados de detecção de motor, reprobados
+                                   # periodicamente
+```
+
+Sinapse nunca persiste segredos: credenciais de CLI de IA continuam sob controle da
+própria ferramenta (ex. `~/.claude/.credentials.json`); API keys diretas são lidas de env
+var só no momento da chamada, nunca gravadas em disco pelo Sinapse.
+
+## Fases
+
+- **Fase 1 (sem daemon)**: CLI Ink completa (onboarding, setup de vault, escolha de
+  motor), scanner + detecção de projeto por marcadores, adapter Claude Code implementado
+  primeiro (demais como stub), vault writer já com frontmatter/regiões delimitadas desde o
+  início (retrofit depois seria caro), comando síncrono `sinapse scan`.
+- **Fase 2 (daemon + reconciliação)**: `sinapsed` + socket IPC + comandos de controle na
+  CLI, watcher + fila, máquina de estados de reconciliação completa + `sinapse review`,
+  dashboard ao vivo via stream de eventos, unidade `systemd --user` (confirmada disponível
+  no ambiente atual) com fallback manual para quem não tem systemd.
+- **Fase 3 (expansão)**: adapters restantes (Gemini, Codex, Ollama, Copilot, fallback
+  multi-engine encadeado), outros `VaultBackend` (markdown puro, Notion, Logseq...),
+  suporte `launchd` no macOS, cross-compile do binário para macOS/Windows
+  (`bun build --compile --target=...`) e distribuição dos releases.
+
+## Identidade visual da CLI
+
+Paleta e ASCII motivados por rede neural/grafo de nós — nós conectados, pulsos de
+atividade. `ascii-motion.app/community` foi consultado como referência de estilo, mas é
+uma SPA renderizada via JS cujo conteúdo não pôde ser extraído nesta sessão; tratamos como
+inspiração geral, não como asset confirmado. A decisão final de estilo fica para uma
+passada de design dedicada na Fase 1, não travada aqui.

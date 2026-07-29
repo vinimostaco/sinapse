@@ -1,0 +1,101 @@
+# Research & decisões: Sinapse Core (001)
+
+Log do porquê por trás das escolhas em [`plan.md`](plan.md), para não perder o raciocínio
+conforme o projeto evolui.
+
+## Ink como framework de CLI
+
+Escolhido por já ser usado em produção por Claude Code, GitHub Copilot CLI, Wrangler
+(Cloudflare), Gatsby e Prisma — padrão maduro e conhecido, não uma aposta experimental.
+Renderer React para terminal, layout via flexbox (Yoga), hooks (`useInput`, `useFocus`,
+`useFocusManager`), componente `<Static>` para output persistente. Bom encaixe para os
+wizards multi-etapa do onboarding e para o dashboard ao vivo do daemon.
+
+## CLI-cliente-de-daemon via socket Unix, não HTTP
+
+Sem necessidade de autenticação ou gestão de porta para uma ferramenta local de um único
+usuário — um socket Unix com permissões `0600` já dá isolamento suficiente. Rejeitado
+processo único monolítico por não atender ao requisito de start/stop/status
+independentes do daemon. Rejeitado servidor HTTP por adicionar superfície (porta, CORS,
+auth) sem benefício real nesse contexto.
+
+## Saída estruturada (JSON) do motor de IA, não markdown livre
+
+Necessário para que o hashing e a reconciliação (ver `plan.md`) sejam confiáveis: é muito
+mais seguro comparar hashes de um template que o Sinapse controla totalmente do que tentar
+diferenciar prosa livre gerada por IA contra si mesma entre execuções.
+
+## Reconciliação híbrida (regiões delimitadas + hash + bloco proposto)
+
+Três alternativas descartadas:
+- **Merge automático de texto livre** (3-way merge de prosa): tende a gerar texto
+  quebrado/incoerente, não é uma operação bem definida para markdown narrativo.
+- **Overwrite cego**: viola diretamente o requisito do usuário de nunca perder edição
+  manual (princípio 4 da constituição).
+- **Revisão manual de tudo, sempre**: atrito desnecessário no caso comum (a maioria das
+  regenerações não tem conflito nenhum).
+
+A abordagem escolhida dá um caminho silencioso para o caso sem conflito e um mecanismo
+visível, dentro do próprio arquivo do vault, para o caso com conflito.
+
+## Bun como toolchain de build/distribuição
+
+Decisão tomada depois de validar empiricamente (não por preferência): o produto é uma
+ferramenta que roda em background na máquina do usuário, então "instalar sem precisar de
+Node na versão certa" vale mais do que tamanho de artefato.
+
+Verificado nesta sessão com um binário compilado de verdade (`bun build --compile`):
+- o wizard Ink completo renderiza a partir do binário (incluindo o WASM do `yoga-layout`,
+  que era o risco real);
+- o binário roda com `env -i PATH=/usr/bin:/bin`, ou seja, sem Node/Volta no PATH;
+- `spawn` do CLI `claude` a partir de dentro do binário funciona;
+- um scan real gerou a nota no vault normalmente.
+
+Custo aceito: ~99MB por binário (runtime do Bun embutido). Alternativa descartada:
+publicar como pacote npm (~100KB), que exigiria Node instalado e na versão certa —
+fricção maior justamente no público que o produto quer atender.
+
+Detalhe de build descoberto no teste: o Ink importa `react-devtools-core` estaticamente,
+o que faz o `--compile` falhar. `--external` não resolve (a falha só migra para o
+runtime, com `Cannot find package ... from '/$bunfs/root/...'`); a solução é um plugin de
+bundler que resolve o módulo para um stub inerte, já que esse código só roda com
+`DEV=true`.
+
+Não-lock-in: o código usa exclusivamente APIs `node:` builtin, então continua executável
+sob Node — a escolha é de empacotamento, e o `tsc` segue no projeto para checagem de tipos
+(o Bun não typecheca).
+
+## Ambiente de desenvolvimento confirmado nesta sessão (WSL2)
+
+Dado concreto coletado durante o planejamento, usado para calibrar a Fase 1:
+- `systemd --user` ativo — viabiliza unidade systemd como mecanismo de daemon na Fase 2.
+- Node/npm disponíveis via Volta.
+- `claude` CLI e diretório `~/.claude` presentes — confirma o `ClaudeCodeAdapter` como
+  adapter de referência a implementar primeiro.
+- `gh` presente — candidato a `GitHubCopilotCLIAdapter` futuro (ainda precisa checar a
+  extensão `gh copilot` especificamente).
+- `gemini`, `codex`, `ollama` **não** instalados neste ambiente — adapters
+  correspondentes ficam como stub/Fase 3 até haver ambiente de teste real.
+- Nenhuma env var de API key setada — reforça que `DirectAPIKeyAdapter` é fallback, não
+  caminho principal, neste ambiente.
+
+## Riscos identificados e mitigação proposta
+
+| Risco | Mitigação proposta |
+|---|---|
+| Exfiltração de código proprietário para motor de IA de terceiros | Consentimento explícito por projeto no onboarding; lista de exclusão; opção de restringir projetos sensíveis a motores locais (Ollama) |
+| Custo de chamadas de IA não supervisionadas pelo daemon | Limites de invocação por hora/dia, "quiet hours", pausa manual, agregação/debounce para reduzir volume |
+| ToS de CLIs de terceiros usadas de forma não-interativa/automatizada | Revisão por adapter antes de habilitar por padrão; não assumir seguro sem checar |
+| `inotify` não confiável em paths `/mnt/c` no WSL | Fallback `usePolling` documentado explicitamente para esses caminhos |
+| Corrida de escrita com sincronização externa do vault (iCloud/Syncthing/etc.) | Escrita atômica (arquivo temporário + rename); divergência de hash detectada no próximo scan; risco residual aceito e documentado |
+| Alucinação de IA nas notas geradas | Fila de revisão + aviso "gerado por IA, verificar" em toda nota gerada |
+| Limite de contexto em projetos muito grandes | Questão em aberto — provável necessidade de abordagem map-reduce (resumir submódulos, depois alimentar a nota-índice); não desenhado em detalhe ainda |
+| Uso do mesmo vault por múltiplas máquinas | Não coordenado em v1; documentar "uma máquina ativa por vez" como limitação conhecida |
+
+## Referências consultadas
+
+- Ink — https://github.com/vadimdemedes/ink
+- github/spec-kit (inspiração de estrutura constitution/spec/plan/research) —
+  https://github.com/github/spec-kit
+- ascii-motion.app/community — consultado como referência de estilo visual; página é uma
+  SPA renderizada via JS, conteúdo específico não pôde ser extraído nesta sessão.
