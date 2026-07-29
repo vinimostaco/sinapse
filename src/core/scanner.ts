@@ -56,6 +56,8 @@ export async function discoverProjects(
   const maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
   const found: DiscoveredProject[] = [];
   const seenPaths = new Set<string>();
+  // Tracks resolved paths so following symlinks cannot loop forever.
+  const visitedReal = new Set<string>();
 
   async function walk(dir: string, depth: number, isWorkspaceMember: boolean): Promise<void> {
     if (depth > maxDepth) return;
@@ -83,10 +85,28 @@ export async function discoverProjects(
     if (isProjectRoot && !isWorkspaceRoot) return;
 
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
       if (entry.name.startsWith(".")) continue;
       if (DEFAULT_IGNORE_DIRS.has(entry.name)) continue;
-      await walk(path.join(dir, entry.name), depth + 1, isWorkspaceMember || isWorkspaceRoot);
+
+      const child = path.join(dir, entry.name);
+      let isDir = entry.isDirectory();
+      if (!isDir && entry.isSymbolicLink()) {
+        // `~/code/work -> /mnt/d/work` is a common layout, and Dirent reports a
+        // symlink as not-a-directory, so these trees used to yield no projects
+        // at all. chokidar already follows symlinks, so discovery agreeing with
+        // the watcher is also the consistent behavior.
+        isDir = await fs
+          .stat(child)
+          .then((st) => st.isDirectory())
+          .catch(() => false);
+      }
+      if (!isDir) continue;
+
+      const real = await fs.realpath(child).catch(() => child);
+      if (visitedReal.has(real)) continue;
+      visitedReal.add(real);
+
+      await walk(child, depth + 1, isWorkspaceMember || isWorkspaceRoot);
     }
   }
 

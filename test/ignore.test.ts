@@ -74,3 +74,24 @@ describe("needsPolling", () => {
     expect(needsPolling("/home/zed/proj")).toBe(false);
   });
 });
+
+describe("descoberta de projetos", () => {
+  test("encontra projeto atras de symlink de diretorio sem entrar em loop", async () => {
+    // Regression: Dirent reports a symlink as not-a-directory, so the common
+    // `~/code/work -> /mnt/d/work` layout yielded zero projects.
+    const { discoverProjects } = await import("../src/core/scanner.js");
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+
+    const root = await tmpDir("symlink-root");
+    const real = await tmpDir("symlink-real");
+    await fsp.writeFile(nodePath.join(real, "package.json"), '{"name":"alvo"}');
+    await fsp.symlink(real, nodePath.join(root, "atalho"));
+    // ciclo: link apontando para a propria raiz
+    await fsp.symlink(root, nodePath.join(root, "ciclo"));
+
+    const found = await discoverProjects([root]);
+
+    expect(found.some((p) => p.name === "alvo")).toBe(true);
+  });
+});

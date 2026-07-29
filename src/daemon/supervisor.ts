@@ -59,9 +59,21 @@ export async function systemdAvailable(): Promise<boolean> {
   }
 }
 
+/** systemd splits ExecStart on whitespace unless each argument is quoted. */
+function quoteForSystemd(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
 export function renderUnitFile(): string {
   const { command, args } = selfInvocation(["daemon", "run"]);
-  const execStart = [command, ...args].join(" ");
+  const execStart = [command, ...args].map(quoteForSystemd).join(" ");
+  // `systemd --user` does not read login shell rc files, so the PATH it hands
+  // the daemon usually lacks wherever the AI CLI lives (~/.local/bin, volta,
+  // nvm, bun). Without this the daemon starts fine and then every single
+  // analysis fails with ENOENT looking for `claude`.
+  // Quoted because systemd splits Environment= on whitespace and a real PATH
+  // contains entries like /mnt/c/Program Files (x86)/... on WSL.
+  const inheritedPath = (process.env.PATH ?? "").replace(/"/g, "");
   return `[Unit]
 Description=Sinapse - cerebro persistente para IAs de codigo
 After=default.target
@@ -69,6 +81,8 @@ After=default.target
 [Service]
 Type=simple
 ExecStart=${execStart}
+Environment="PATH=${inheritedPath}"
+WorkingDirectory=${quoteForSystemd(os.homedir())}
 Restart=on-failure
 RestartSec=5
 

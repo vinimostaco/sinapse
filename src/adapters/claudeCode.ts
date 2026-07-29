@@ -52,7 +52,11 @@ export const claudeCodeAdapter: AiEngineAdapter = {
     // The prompt goes over stdin, never argv: a project's inlined files blow
     // past MAX_ARG_STRLEN (~128KB) and fail with an opaque spawn E2BIG, and
     // anything on argv is world-readable via /proc/<pid>/cmdline while it runs.
-    const stdout = await runCli(binPath, ["-p", "--output-format", "json"], prompt, {
+    // --tools "" removes every built-in tool. Sinapse decides what the model
+    // may see and inlines it in the prompt; left enabled, the agentic CLI runs
+    // inside the project and can read .env or anything .gitignore excluded, then
+    // paraphrase it into a note. Verified: with this flag it cannot read files.
+    const stdout = await runCli(binPath, ["-p", "--output-format", "json", "--tools", ""], prompt, {
       cwd: context.projectPath,
       timeoutMs: context.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import React, { useEffect, useState } from "react";
 import { Box, Text, useApp } from "ink";
 import SelectInput from "ink-select-input";
@@ -6,7 +7,7 @@ import { Header } from "./components/Header.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
 import { discoverProjects } from "../core/scanner.js";
-import { DEFAULT_VAULT_PATH } from "../core/paths.js";
+import { DEFAULT_VAULT_PATH, expandUserPath } from "../core/paths.js";
 import { ensureSinapseHome, saveConfig, saveProjects } from "../core/config.js";
 import { projectIdFor } from "../core/projectId.js";
 import { detectAllAdapters, type DetectedAdapter } from "../adapters/registry.js";
@@ -129,8 +130,13 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         <Box flexDirection="column">
           <Text>Raiz de busca (o Sinapse nunca varre o disco inteiro — confirme ou edite):</Text>
           <PathInput
-            initialValue={process.env.HOME ?? "/"}
-            onSubmit={(value) => setStep({ kind: "discovering", mode: step.mode, root: value.trim() || "/" })}
+            initialValue={os.homedir()}
+            onSubmit={(value) => {
+              // An empty field used to fall back to "/", launching a walk of the
+              // entire filesystem — the exact opposite of the promise above it.
+              const root = expandUserPath(value) || os.homedir();
+              setStep({ kind: "discovering", mode: step.mode, root });
+            }}
           />
         </Box>
       );
@@ -194,7 +200,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
             onSubmit={(value) =>
               setStep({
                 kind: "detectingEngines",
-                ctx: { ...step.ctx, vaultPath: value.trim() || step.ctx.vaultPath },
+                ctx: { ...step.ctx, vaultPath: expandUserPath(value) || step.ctx.vaultPath },
               })
             }
           />

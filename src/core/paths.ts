@@ -30,3 +30,19 @@ export function projectStateDir(projectId: string): string {
 export function projectIndexPath(projectId: string): string {
   return path.join(projectStateDir(projectId), "index.json");
 }
+
+/**
+ * Expands a leading "~" and resolves to an absolute path. The onboarding text
+ * input is a plain field, so a user typing "~/projects" would otherwise reach
+ * path.resolve() literally and become "$CWD/~/projects" — a directory that does
+ * not exist, silently yielding zero projects.
+ */
+export function expandUserPath(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return "";
+  const expanded =
+    trimmed === "~" || trimmed.startsWith("~/")
+      ? path.join(os.homedir(), trimmed.slice(1))
+      : trimmed;
+  return path.resolve(expanded);
+}

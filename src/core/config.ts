@@ -18,12 +18,21 @@ export async function ensureSinapseHome(): Promise<void> {
 }
 
 async function readJson<T>(filePath: string, fallback: T): Promise<T> {
+  let raw: string;
   try {
-    const raw = await fs.readFile(filePath, "utf8");
-    return JSON.parse(raw) as T;
+    raw = await fs.readFile(filePath, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return fallback;
     throw err;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    // A truncated file otherwise surfaced as a bare SyntaxError with no hint of
+    // which file was broken or how to recover.
+    throw new Error(
+      `Arquivo de estado corrompido: ${filePath}. Apague-o e rode \`sinapse\` novamente para reconfigurar.`,
+    );
   }
 }
 

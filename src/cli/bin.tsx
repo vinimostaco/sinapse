@@ -81,6 +81,14 @@ async function main(): Promise<void> {
       return;
 
     case "scan":
+      // `sinapse scan --dry-run` or any typo used to be ignored and perform a
+      // real, billed analysis of every project anyway.
+      if (rest.length > 0) {
+        console.error(`Argumento desconhecido para \`sinapse scan\`: ${rest.join(" ")}`);
+        console.error("`sinapse scan` nao aceita argumentos — ele analisa todos os projetos habilitados.");
+        process.exitCode = 1;
+        return;
+      }
       return runScan();
 
     case "daemon":
