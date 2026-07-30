@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
+import { ACCENT } from "../theme.js";
 
 export interface MultiSelectItem<T> {
   label: string;
@@ -65,9 +66,18 @@ export function MultiSelect<T>({ items, onSubmit, windowSize = 12 }: Props<T>): 
       {offset > 0 ? <Text dimColor>  ↑ {offset} acima</Text> : null}
       {visible.map((item, vi) => {
         const i = offset + vi;
+        const isCursor = i === cursor;
+        const isSelected = selected.has(i);
         return (
-          <Text key={`${i}-${item.label}`} color={i === cursor ? "cyan" : undefined}>
-            {i === cursor ? "> " : "  "}[{selected.has(i) ? "x" : " "}] {item.label}
+          <Text
+            key={`${i}-${item.label}`}
+            color={isCursor ? ACCENT : undefined}
+            dimColor={!isCursor && !isSelected}
+          >
+            {isCursor ? "❯ " : "  "}
+            <Text color={isSelected ? ACCENT : undefined}>{isSelected ? "◉" : "○"}</Text>
+            {" "}
+            {item.label}
             {item.hint ? `  ${item.hint}` : ""}
           </Text>
         );
@@ -80,8 +90,11 @@ export function MultiSelect<T>({ items, onSubmit, windowSize = 12 }: Props<T>): 
           <Text color="yellow">Selecione ao menos um projeto (espaco) antes de confirmar.</Text>
         ) : null}
         <Text dimColor>
-          {selected.size}/{items.length} selecionado(s) · espaco: selecionar · a: alternar tudo · enter:
-          confirmar
+          <Text color={ACCENT} bold>
+            {selected.size}/{items.length}
+          </Text>{" "}
+          selecionado(s)  ·  <Text color={ACCENT} bold>espaco</Text> selecionar  ·{" "}
+          <Text color={ACCENT} bold>a</Text> alternar tudo  ·  <Text color={ACCENT} bold>enter</Text> confirmar
         </Text>
       </Box>
     </Box>

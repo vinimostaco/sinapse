@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { Box, Text, useApp } from "ink";
 import SelectInput from "ink-select-input";
 import { Header } from "./components/Header.js";
+import { Panel } from "./components/Panel.js";
+import { HelpBar } from "./components/HelpBar.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
 import { discoverProjects } from "../core/scanner.js";
@@ -40,6 +42,28 @@ interface Ctx {
   consentedPaths: Set<string>;
 }
 
+/** Order used only to compute "passo N de M" progress — approximate across branches. */
+const STEP_ORDER: Step["kind"][] = [
+  "mode",
+  "roots",
+  "discovering",
+  "projects",
+  "vaultChoice",
+  "vaultPath",
+  "detectingEngines",
+  "enginePick",
+  "consent",
+  "saving",
+  "done",
+];
+const TOTAL_STEPS = 8; // vaultPath and discovering/detectingEngines/saving are loading/optional sub-steps
+
+function progressLabel(kind: Step["kind"]): string | null {
+  const idx = STEP_ORDER.indexOf(kind);
+  if (idx === -1 || kind === "done" || kind === "error") return null;
+  return `passo ${Math.min(idx + 1, TOTAL_STEPS)} de ${TOTAL_STEPS}`;
+}
+
 export function App(): React.ReactElement {
   const { exit } = useApp();
   const [step, setStep] = useState<Step>({ kind: "mode" });
@@ -63,9 +87,11 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step.kind]);
 
+  const progress = progressLabel(step.kind);
+
   return (
     <Box flexDirection="column">
-      <Header />
+      <Header subtitle={progress ? `onboarding · ${progress}` : undefined} />
       {renderStep(step, setStep, exit)}
     </Box>
   );
@@ -113,47 +139,75 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
   await saveProjects(projects);
 }
 
+const SELECT_KEYS = [
+  { key: "↑↓", label: "navegar" },
+  { key: "enter", label: "confirmar" },
+];
+const TEXT_KEYS = [{ key: "enter", label: "confirmar" }];
+
 function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): React.ReactElement {
   switch (step.kind) {
     case "mode":
       return (
         <Box flexDirection="column">
-          <Text>Habilitar o Sinapse para qual escopo de projetos?</Text>
-          <SelectInput
-            items={[
-              { label: "Qualquer projeto detectado na maquina", value: "global" as ScanMode },
-              { label: "Selecionar projetos especificos", value: "selected" as ScanMode },
-            ]}
-            onSelect={(item) => setStep({ kind: "roots", mode: item.value })}
-          />
+          <Panel title="Escopo">
+            <Text>Habilitar o Sinapse para qual escopo de projetos?</Text>
+            <Box marginTop={1}>
+              <SelectInput
+                items={[
+                  { label: "Qualquer projeto detectado na maquina", value: "global" as ScanMode },
+                  { label: "Selecionar projetos especificos", value: "selected" as ScanMode },
+                ]}
+                onSelect={(item) => setStep({ kind: "roots", mode: item.value })}
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={SELECT_KEYS} />
+          </Box>
         </Box>
       );
 
     case "roots":
       return (
         <Box flexDirection="column">
-          <Text>Raiz de busca (o Sinapse nunca varre o disco inteiro — confirme ou edite):</Text>
-          <PathInput
-            initialValue={os.homedir()}
-            onSubmit={(value) => {
-              // An empty field used to fall back to "/", launching a walk of the
-              // entire filesystem — the exact opposite of the promise above it.
-              const root = expandUserPath(value) || os.homedir();
-              setStep({ kind: "discovering", mode: step.mode, root });
-            }}
-          />
+          <Panel title="Raiz de busca">
+            <Text dimColor>O Sinapse nunca varre o disco inteiro — confirme ou edite:</Text>
+            <Box marginTop={1}>
+              <PathInput
+                initialValue={os.homedir()}
+                onSubmit={(value) => {
+                  // An empty field used to fall back to "/", launching a walk of
+                  // the entire filesystem — the exact opposite of the promise above.
+                  const root = expandUserPath(value) || os.homedir();
+                  setStep({ kind: "discovering", mode: step.mode, root });
+                }}
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={TEXT_KEYS} />
+          </Box>
         </Box>
       );
 
     case "discovering":
-      return <Text color="cyan">Procurando projetos em {step.root}...</Text>;
+      return (
+        <Panel title="Procurando projetos">
+          <Text color="cyan">Escaneando {step.root}...</Text>
+        </Panel>
+      );
 
     case "projects": {
       if (step.discovered.length === 0) {
         return (
           <Box flexDirection="column">
-            <Text color="yellow">Nenhum projeto encontrado em {step.root}.</Text>
-            <Text dimColor>Marcadores procurados: .git, package.json, pyproject.toml, go.mod, Cargo.toml, etc.</Text>
+            <Panel title="Nenhum projeto encontrado" color="yellow">
+              <Text color="yellow">Nenhum projeto encontrado em {step.root}.</Text>
+              <Text dimColor>
+                Marcadores procurados: .git, package.json, pyproject.toml, go.mod, Cargo.toml, etc.
+              </Text>
+            </Panel>
             <FailAndExit exit={exit} />
           </Box>
         );
@@ -171,8 +225,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         return renderVaultChoice(ctx, setStep);
       }
       return (
-        <Box flexDirection="column">
-          <Text>Selecione os projetos ({step.discovered.length} encontrados):</Text>
+        <Panel title={`Selecionar projetos (${step.discovered.length} encontrados)`}>
           <MultiSelect
             items={step.discovered.map((p) => ({ label: p.name, value: p, hint: p.path }))}
             onSubmit={(selected) =>
@@ -190,7 +243,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
               })
             }
           />
-        </Box>
+        </Panel>
       );
     }
 
@@ -200,89 +253,125 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
     case "vaultPath":
       return (
         <Box flexDirection="column">
-          <Text>{step.label}</Text>
-          <PathInput
-            initialValue={step.ctx.vaultPath}
-            onSubmit={(value) =>
-              setStep({
-                kind: "detectingEngines",
-                ctx: { ...step.ctx, vaultPath: expandUserPath(value) || step.ctx.vaultPath },
-              })
-            }
-          />
+          <Panel title="Caminho do vault">
+            <Text>{step.label}</Text>
+            <Box marginTop={1}>
+              <PathInput
+                initialValue={step.ctx.vaultPath}
+                onSubmit={(value) =>
+                  setStep({
+                    kind: "detectingEngines",
+                    ctx: { ...step.ctx, vaultPath: expandUserPath(value) || step.ctx.vaultPath },
+                  })
+                }
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={TEXT_KEYS} />
+          </Box>
         </Box>
       );
 
     case "detectingEngines":
-      return <Text color="cyan">Detectando motores de IA disponiveis na maquina...</Text>;
+      return (
+        <Panel title="Motor de IA">
+          <Text color="cyan">Detectando motores de IA disponiveis na maquina...</Text>
+        </Panel>
+      );
 
     case "enginePick": {
       const installed = step.detected.filter((d) => d.detection.installed);
       if (installed.length === 0) {
         return (
           <Box flexDirection="column">
-            <Text color="red">Nenhum motor de IA detectado na maquina.</Text>
-            <Text dimColor>
-              Instale/configure uma CLI suportada (ex: Claude Code) ou defina uma env var de API key
-              (ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY) e rode `sinapse` novamente.
-            </Text>
+            <Panel title="Nenhum motor de IA detectado" color="red">
+              <Text color="red">Nenhum motor de IA detectado na maquina.</Text>
+              <Text dimColor>
+                Instale/configure uma CLI suportada (ex: Claude Code) ou defina uma env var de API key
+                (ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY) e rode `sinapse` novamente.
+              </Text>
+            </Panel>
             <FailAndExit exit={exit} />
           </Box>
         );
       }
       return (
         <Box flexDirection="column">
-          <Text>Qual motor de IA usar para analisar os projetos?</Text>
-          <SelectInput
-            items={installed.map((d) => ({
-              label: `${d.adapter.displayName}${d.detection.canIncurCost ? " (pode gerar custo)" : ""}`,
-              value: d.adapter.id,
-            }))}
-            onSelect={(item) => setStep({ kind: "consent", ctx: { ...step.ctx, aiEngineId: item.value } })}
-          />
+          <Panel title="Motor de IA">
+            <Text>Qual motor de IA usar para analisar os projetos?</Text>
+            <Box marginTop={1}>
+              <SelectInput
+                items={installed.map((d) => ({
+                  label: `${d.adapter.displayName}${d.detection.canIncurCost ? " (pode gerar custo)" : ""}`,
+                  value: d.adapter.id,
+                }))}
+                onSelect={(item) => setStep({ kind: "consent", ctx: { ...step.ctx, aiEngineId: item.value } })}
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={SELECT_KEYS} />
+          </Box>
         </Box>
       );
     }
 
     case "consent":
       return (
-        <Box flexDirection="column">
-          <Text>
-            Selecione quais projetos podem ter o codigo enviado para{" "}
-            <Text bold>{step.ctx.aiEngineId}</Text>:
-          </Text>
+        <Panel title={`Consentimento · envio para ${step.ctx.aiEngineId}`}>
           <Text dimColor>
             Nada e enviado sem consentimento explicito — nenhum projeto vem pre-selecionado.
           </Text>
-          <MultiSelect
-            items={step.ctx.selected.map((p) => ({ label: p.name, value: p.path, hint: p.path }))}
-            onSubmit={(consented) =>
-              setStep({
-                kind: "saving",
-                ctx: { ...step.ctx, consentedPaths: new Set(consented) },
-              })
-            }
-          />
-        </Box>
+          <Box marginTop={1}>
+            <MultiSelect
+              items={step.ctx.selected.map((p) => ({ label: p.name, value: p.path, hint: p.path }))}
+              onSubmit={(consented) =>
+                setStep({
+                  kind: "saving",
+                  ctx: { ...step.ctx, consentedPaths: new Set(consented) },
+                })
+              }
+            />
+          </Box>
+        </Panel>
       );
 
     case "saving":
-      return <Text color="cyan">Salvando configuracao...</Text>;
+      return (
+        <Panel title="Salvando">
+          <Text color="cyan">Salvando configuracao...</Text>
+        </Panel>
+      );
 
     case "done":
       return (
         <Box flexDirection="column">
-          <Text color="green">Configuracao concluida.</Text>
-          <Text>Vault: {step.ctx.vaultPath}</Text>
-          <Text>Projetos habilitados: {step.ctx.selected.length}</Text>
-          <Text>Com consentimento para envio a IA: {step.ctx.consentedPaths.size}</Text>
-          <Text>Motor de IA: {step.ctx.aiEngineId}</Text>
-          <Box marginTop={1}>
+          <Panel title="Configuracao concluida" color="green">
+            <Text color="green">Tudo pronto.</Text>
+            <Box marginTop={1} flexDirection="column">
+              <Text>
+                <Text dimColor>vault        </Text>
+                {step.ctx.vaultPath}
+              </Text>
+              <Text>
+                <Text dimColor>projetos     </Text>
+                {step.ctx.selected.length} habilitado(s)
+              </Text>
+              <Text>
+                <Text dimColor>consentimento</Text> {step.ctx.consentedPaths.size} de{" "}
+                {step.ctx.selected.length}
+              </Text>
+              <Text>
+                <Text dimColor>motor de IA  </Text>
+                {step.ctx.aiEngineId}
+              </Text>
+            </Box>
+          </Panel>
+          <Box marginTop={1} flexDirection="column">
             <Text dimColor>Rode `sinapse scan` para gerar as notas no vault.</Text>
             {step.ctx.consentedPaths.size < step.ctx.selected.length ? (
-              <Text dimColor>
-                Use `sinapse projects consent &lt;nome&gt;` para liberar os demais depois.
-              </Text>
+              <Text dimColor>Use `sinapse projects consent &lt;nome&gt;` para liberar os demais depois.</Text>
             ) : null}
           </Box>
           <ExitOnMount exit={exit} />
@@ -292,7 +381,9 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
     case "error":
       return (
         <Box flexDirection="column">
-          <Text color="red">Erro: {step.message}</Text>
+          <Panel title="Erro" color="red">
+            <Text color="red">{step.message}</Text>
+          </Panel>
           <FailAndExit exit={exit} />
         </Box>
       );
@@ -302,34 +393,41 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
 function renderVaultChoice(ctx: Ctx, setStep: (s: Step) => void): React.ReactElement {
   return (
     <Box flexDirection="column">
-      <Text>Onde fica o vault do Obsidian?</Text>
-      <SelectInput
-        items={[
-          { label: `Criar vault novo em ${DEFAULT_VAULT_PATH} (padrao)`, value: "new-default" },
-          { label: "Criar vault novo em outro caminho", value: "new-custom" },
-          { label: "Usar um vault existente", value: "existing" },
-        ]}
-        onSelect={(item) => {
-          if (item.value === "new-default") {
-            setStep({
-              kind: "detectingEngines",
-              ctx: { ...ctx, vaultPath: DEFAULT_VAULT_PATH, vaultIsNew: true },
-            });
-          } else if (item.value === "new-custom") {
-            setStep({
-              kind: "vaultPath",
-              ctx: { ...ctx, vaultIsNew: true },
-              label: "Caminho para o novo vault:",
-            });
-          } else {
-            setStep({
-              kind: "vaultPath",
-              ctx: { ...ctx, vaultIsNew: false },
-              label: "Caminho do vault existente:",
-            });
-          }
-        }}
-      />
+      <Panel title="Vault do Obsidian">
+        <Text>Onde fica o vault?</Text>
+        <Box marginTop={1}>
+          <SelectInput
+            items={[
+              { label: `Criar vault novo em ${DEFAULT_VAULT_PATH} (padrao)`, value: "new-default" },
+              { label: "Criar vault novo em outro caminho", value: "new-custom" },
+              { label: "Usar um vault existente", value: "existing" },
+            ]}
+            onSelect={(item) => {
+              if (item.value === "new-default") {
+                setStep({
+                  kind: "detectingEngines",
+                  ctx: { ...ctx, vaultPath: DEFAULT_VAULT_PATH, vaultIsNew: true },
+                });
+              } else if (item.value === "new-custom") {
+                setStep({
+                  kind: "vaultPath",
+                  ctx: { ...ctx, vaultIsNew: true },
+                  label: "Caminho para o novo vault:",
+                });
+              } else {
+                setStep({
+                  kind: "vaultPath",
+                  ctx: { ...ctx, vaultIsNew: false },
+                  label: "Caminho do vault existente:",
+                });
+              }
+            }}
+          />
+        </Box>
+      </Panel>
+      <Box marginTop={1}>
+        <HelpBar keys={SELECT_KEYS} />
+      </Box>
     </Box>
   );
 }

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import { Header } from "./components/Header.js";
+import { Panel } from "./components/Panel.js";
+import { HelpBar } from "./components/HelpBar.js";
+import { ACCENT } from "./theme.js";
 import { acceptProposed, listConflicts, rejectProposed, type ConflictNote } from "../vault/review.js";
 
 interface Props {
@@ -19,6 +22,13 @@ function preview(text: string, maxLines = 8): string[] {
   if (lines.length <= maxLines) return lines;
   return [...lines.slice(0, maxLines), `… (+${lines.length - maxLines} linhas)`];
 }
+
+const REVIEW_KEYS = [
+  { key: "a", label: "aceitar proposta" },
+  { key: "r", label: "manter a sua" },
+  { key: "s", label: "pular" },
+  { key: "q", label: "sair" },
+];
 
 export function ReviewApp({ vaultPath }: Props): React.ReactElement {
   const { exit } = useApp();
@@ -65,9 +75,12 @@ export function ReviewApp({ vaultPath }: Props): React.ReactElement {
     }
   });
 
+  const subtitle =
+    phase.kind === "reviewing" ? `revisao · conflito ${phase.index + 1} de ${phase.conflicts.length}` : undefined;
+
   return (
     <Box flexDirection="column">
-      <Header />
+      <Header subtitle={subtitle} />
       {renderPhase(phase)}
     </Box>
   );
@@ -76,59 +89,66 @@ export function ReviewApp({ vaultPath }: Props): React.ReactElement {
 function renderPhase(phase: Phase): React.ReactElement {
   switch (phase.kind) {
     case "loading":
-      return <Text color="cyan">Procurando notas em conflito no vault...</Text>;
+      return (
+        <Panel title="Revisao">
+          <Text color={ACCENT}>Procurando notas em conflito no vault...</Text>
+        </Panel>
+      );
 
     case "empty":
-      return <Text color="green">Nenhum conflito pendente — todas as notas estao em dia.</Text>;
+      return (
+        <Panel title="Revisao" color="green">
+          <Text color="green">Nenhum conflito pendente — todas as notas estao em dia.</Text>
+        </Panel>
+      );
 
     case "error":
-      return <Text color="red">Erro: {phase.message}</Text>;
+      return (
+        <Panel title="Erro" color="red">
+          <Text color="red">{phase.message}</Text>
+        </Panel>
+      );
 
     case "done":
       return (
-        <Box flexDirection="column">
-          <Text color="green">Revisao concluida.</Text>
-          <Text>
-            aceitas: {phase.accepted} · rejeitadas: {phase.rejected} · puladas: {phase.skipped}
+        <Panel title="Revisao concluida" color="green">
+          <Text color="green">
+            aceitas: {phase.accepted}  ·  rejeitadas: {phase.rejected}  ·  puladas: {phase.skipped}
           </Text>
-        </Box>
+        </Panel>
       );
 
     case "reviewing": {
       const current = phase.conflicts[phase.index];
       return (
         <Box flexDirection="column">
-          <Text>
-            Conflito {phase.index + 1}/{phase.conflicts.length} — <Text bold>{current.title}</Text>
-          </Text>
-          <Text dimColor>{current.relPath}</Text>
+          <Panel title={current.title} color={phase.busy ? "gray" : ACCENT}>
+            <Text dimColor>{current.relPath}</Text>
 
-          <Box marginTop={1} flexDirection="column">
-            <Text color="yellow">No vault agora (sua versao):</Text>
-            {preview(current.currentGenerated).map((line, i) => (
-              <Text key={`cur-${i}`} dimColor>
-                {"  "}
-                {line}
-              </Text>
-            ))}
-          </Box>
-
-          <Box marginTop={1} flexDirection="column">
-            <Text color="cyan">Proposta do Sinapse (codigo mudou):</Text>
-            {preview(current.proposed).map((line, i) => (
-              <Text key={`prop-${i}`}>
-                {"  "}
-                {line}
-              </Text>
-            ))}
-          </Box>
+            <Box marginTop={1} flexDirection="row">
+              <Box flexDirection="column" flexBasis="50%" flexGrow={1} marginRight={1}>
+                <Text color="yellow" bold>
+                  No vault agora (sua versao)
+                </Text>
+                {preview(current.currentGenerated).map((line, i) => (
+                  <Text key={`cur-${i}`} dimColor>
+                    {line}
+                  </Text>
+                ))}
+              </Box>
+              <Box flexDirection="column" flexBasis="50%" flexGrow={1}>
+                <Text color={ACCENT} bold>
+                  Proposta do Sinapse (codigo mudou)
+                </Text>
+                {preview(current.proposed).map((line, i) => (
+                  <Text key={`prop-${i}`}>{line}</Text>
+                ))}
+              </Box>
+            </Box>
+          </Panel>
 
           <Box marginTop={1}>
-            {phase.busy ? (
-              <Text color="cyan">aplicando...</Text>
-            ) : (
-              <Text dimColor>a: aceitar proposta · r: manter a sua · s: pular · q: sair</Text>
-            )}
+            {phase.busy ? <Text color={ACCENT}>aplicando...</Text> : <HelpBar keys={REVIEW_KEYS} />}
           </Box>
         </Box>
       );

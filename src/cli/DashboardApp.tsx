@@ -1,10 +1,28 @@
 import React, { useEffect, useState } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import { Header } from "./components/Header.js";
+import { Panel } from "./components/Panel.js";
+import { HelpBar } from "./components/HelpBar.js";
+import { StatusDot } from "./components/StatusDot.js";
+import { ACCENT, COLORS } from "./theme.js";
 import { DaemonClient } from "../daemon/client.js";
 import type { DaemonEvent, DaemonStatus } from "../daemon/protocol.js";
 
 const MAX_FEED = 12;
+
+const DASHBOARD_KEYS = [
+  { key: "s", label: "escanear agora" },
+  { key: "p", label: "pausar/retomar" },
+  { key: "q", label: "sair" },
+];
+
+function projectDotColor(p: DaemonStatus["projects"][number], running: boolean): string {
+  if (p.lastError) return COLORS.error;
+  if (running) return ACCENT;
+  if (p.lastResult?.includes("conflict")) return COLORS.warn;
+  if (p.lastResult) return COLORS.ok;
+  return COLORS.dim;
+}
 
 export function DashboardApp(): React.ReactElement {
   const { exit } = useApp();
@@ -81,61 +99,100 @@ export function DashboardApp(): React.ReactElement {
     if (input === "p") void (status?.paused ? client.resume() : client.pause()).catch(() => {});
   });
 
+  const subtitle = status
+    ? `pid ${status.pid} · ${status.paused ? "pausado" : "ativo"} · vault ${status.vaultPath}`
+    : undefined;
+
   return (
     <Box flexDirection="column">
-      <Header />
-      {error ? <Text color="red">Erro: {error}</Text> : null}
-      {!status && !error ? <Text color="cyan">Conectando ao daemon...</Text> : null}
+      <Header subtitle={subtitle} />
+      {error ? (
+        <Panel title="Erro" color="red">
+          <Text color="red">{error}</Text>
+        </Panel>
+      ) : null}
+      {!status && !error ? (
+        <Panel title="Dashboard">
+          <Text color={ACCENT}>Conectando ao daemon...</Text>
+        </Panel>
+      ) : null}
 
       {status ? (
         <Box flexDirection="column">
-          <Text>
-            pid {status.pid} · motor {status.aiEngineId} ·{" "}
-            {status.paused ? <Text color="yellow">PAUSADO</Text> : <Text color="green">ativo</Text>}
-          </Text>
-          <Text dimColor>vault: {status.vaultPath}</Text>
-          <Text>
-            chamadas na ultima hora: {status.rateLimit.used}/{status.rateLimit.max} · fila:{" "}
-            {status.queue.pending.length} pendente(s), {status.queue.running.length} rodando
-          </Text>
-          {status.conflicts > 0 ? (
-            <Text color="yellow">
-              {status.conflicts} conflito(s) aguardando revisao — rode `sinapse review`
-            </Text>
-          ) : null}
-
-          <Box marginTop={1} flexDirection="column">
-            <Text bold>Projetos</Text>
-            {status.projects.map((p) => (
-              <Text key={p.id}>
-                {status.queue.running.includes(p.id) ? "▸ " : "  "}
-                {p.name}
-                {p.polling ? " [polling]" : ""} —{" "}
-                {p.lastError ? (
-                  <Text color="red">{p.lastError}</Text>
-                ) : (
-                  <Text dimColor>{p.lastResult ?? "aguardando"}</Text>
-                )}
-              </Text>
-            ))}
-          </Box>
-
-          <Box marginTop={1} flexDirection="column">
-            <Text bold>Atividade</Text>
-            {feed.length === 0 ? (
-              <Text dimColor>  (sem eventos ainda)</Text>
-            ) : (
-              feed.map((line, i) => (
-                <Text key={i} dimColor>
-                  {"  "}
-                  {line}
+          <Panel title="Estado">
+            <Box flexDirection="row">
+              <Box flexDirection="column" flexBasis="50%" flexGrow={1}>
+                <Text>
+                  <Text dimColor>motor      </Text>
+                  {status.aiEngineId}
                 </Text>
-              ))
-            )}
+                <Text>
+                  <Text dimColor>chamadas/h </Text>
+                  {status.rateLimit.used}/{status.rateLimit.max}
+                </Text>
+              </Box>
+              <Box flexDirection="column" flexBasis="50%" flexGrow={1}>
+                <Text>
+                  <Text dimColor>fila       </Text>
+                  {status.queue.pending.length} pendente(s)
+                </Text>
+                <Text>
+                  <Text dimColor>rodando    </Text>
+                  {status.queue.running.length}
+                </Text>
+              </Box>
+            </Box>
+            {status.conflicts > 0 ? (
+              <Box marginTop={1}>
+                <Text color="yellow">
+                  {status.conflicts} conflito(s) aguardando revisao — rode `sinapse review`
+                </Text>
+              </Box>
+            ) : null}
+          </Panel>
+
+          <Box flexDirection="row" marginTop={1}>
+            <Box flexBasis="55%" flexGrow={1} marginRight={1}>
+              <Panel title="Projetos">
+                <Box flexDirection="column">
+                  {status.projects.map((p) => {
+                    const running = status.queue.running.includes(p.id);
+                    return (
+                      <Text key={p.id}>
+                        <StatusDot color={projectDotColor(p, running)} /> {p.name}
+                        {p.polling ? <Text dimColor> [polling]</Text> : null}
+                        {"  "}
+                        {p.lastError ? (
+                          <Text color="red">{p.lastError}</Text>
+                        ) : (
+                          <Text dimColor>{running ? "analisando..." : (p.lastResult ?? "aguardando")}</Text>
+                        )}
+                      </Text>
+                    );
+                  })}
+                </Box>
+              </Panel>
+            </Box>
+
+            <Box flexBasis="45%" flexGrow={1}>
+              <Panel title="Atividade">
+                <Box flexDirection="column">
+                  {feed.length === 0 ? (
+                    <Text dimColor>(sem eventos ainda)</Text>
+                  ) : (
+                    feed.map((line, i) => (
+                      <Text key={i} dimColor>
+                        {line}
+                      </Text>
+                    ))
+                  )}
+                </Box>
+              </Panel>
+            </Box>
           </Box>
 
           <Box marginTop={1}>
-            <Text dimColor>s: escanear agora · p: pausar/retomar · q: sair</Text>
+            <HelpBar keys={DASHBOARD_KEYS} />
           </Box>
         </Box>
       ) : null}
