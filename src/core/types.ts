@@ -34,6 +34,14 @@ export interface ProjectRecord {
   enabledAt: string;
   vaultSubpath: string;
   lastFullScan: string | null;
+  /**
+   * Whether the user explicitly agreed to this project's code being sent to the
+   * AI engine. Optional so state files written before this field existed keep
+   * loading; treated as false (not sent) until proven true — see
+   * cli/commands/scan.ts and daemon/server.ts, which both refuse to analyze an
+   * unconsented project rather than defaulting to "yes".
+   */
+  consented?: boolean;
 }
 
 export interface DiscoveredProject {

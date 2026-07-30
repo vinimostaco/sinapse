@@ -32,6 +32,8 @@ export type AnalyzeOutcome =
       modulesAnalyzed: number;
       modulesTotal: number;
       modulesDropped: string[];
+      /** True when the project has more files than the fingerprint budget covers. */
+      sourceTruncated: boolean;
     };
 
 export interface AnalyzeOptions {
@@ -104,7 +106,8 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   const relPath = projectNoteRelPath(project);
   // Fingerprint first: cheap next to a billed AI call, and it decides whether any
   // call happens at all.
-  const sourceHash = await computeSourceFingerprint(project.path);
+  const fingerprint = await computeSourceFingerprint(project.path);
+  const sourceHash = fingerprint.hash;
   const index = await loadProjectIndex(project.id);
 
   const { modules, dropped } = await discoverModules(project.path, opts.maxModules);
@@ -215,5 +218,6 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     modulesAnalyzed: staleModules.length,
     modulesTotal: modules.length,
     modulesDropped: dropped,
+    sourceTruncated: fingerprint.truncated,
   };
 }

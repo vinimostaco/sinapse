@@ -54,6 +54,19 @@ export async function runDaemon(): Promise<void> {
     projects.map((p) => [p.id, { record: p, lastResult: null, lastError: null }]),
   );
 
+  // Consent is per-project and opt-in (spec.md) — the daemon only watches and
+  // enqueues work for projects the user explicitly agreed to send to the AI
+  // engine. Unconsented projects still show up in status, so their pending
+  // consent is visible rather than silently doing nothing.
+  const consentedProjects = projects.filter((p) => p.consented);
+  const unconsentedCount = projects.length - consentedProjects.length;
+  if (unconsentedCount > 0) {
+    log(
+      "info",
+      `${unconsentedCount} projeto(s) sem consentimento nao serao observados — rode \`sinapse projects consent\`.`,
+    );
+  }
+
   const startedAt = new Date().toISOString();
   const subscribers = new Set<net.Socket>();
 
@@ -77,6 +90,12 @@ export async function runDaemon(): Promise<void> {
     process: async (item) => {
       const runtime = runtimes.get(item.projectId);
       if (!runtime) return "projeto desconhecido";
+      if (!runtime.record.consented) {
+        // Defense in depth: the watcher already excludes unconsented projects,
+        // but nothing here should ever reach the AI engine for one regardless of
+        // how the item was enqueued.
+        return "sem consentimento — pulado";
+      }
 
       try {
         const outcome = await analyzeProject({
@@ -92,7 +111,8 @@ export async function runDaemon(): Promise<void> {
           outcome.kind === "skipped"
             ? `sem mudancas (${outcome.reason})`
             : `${outcome.status}${outcome.wrote ? " (atualizado)" : ""}` +
-              ` · ${outcome.modulesAnalyzed}/${outcome.modulesTotal} modulo(s)`;
+              ` · ${outcome.modulesAnalyzed}/${outcome.modulesTotal} modulo(s)` +
+              (outcome.sourceTruncated ? " · fingerprint truncado" : "");
 
         runtime.lastResult = detail;
         runtime.lastError = null;
@@ -113,7 +133,7 @@ export async function runDaemon(): Promise<void> {
   if (restored > 0) log("info", `${restored} item(ns) restaurados da fila`);
 
   const watcher = new ProjectWatcher({
-    projects,
+    projects: consentedProjects,
     vaultPath: config.vault.path,
     onChange: (projectId, changedPath) => {
       queue.enqueue(projectId, "watch", changedPath);
@@ -222,11 +242,16 @@ export async function runDaemon(): Promise<void> {
           reply("retomado");
           break;
         case "scan": {
-          const targets = req.params?.projectId
+          const candidates = req.params?.projectId
             ? [req.params.projectId].filter((id) => runtimes.has(id))
             : [...runtimes.keys()];
+          const targets = candidates.filter((id) => runtimes.get(id)?.record.consented);
+          const skipped = candidates.length - targets.length;
           for (const id of targets) queue.enqueue(id, "manual");
-          reply(`${targets.length} projeto(s) enfileirado(s)`);
+          reply(
+            `${targets.length} projeto(s) enfileirado(s)` +
+              (skipped > 0 ? ` (${skipped} sem consentimento, pulado(s))` : ""),
+          );
           break;
         }
         case "subscribe":
@@ -258,7 +283,7 @@ export async function runDaemon(): Promise<void> {
 
   log("info", `daemon iniciado (pid ${process.pid}) em ${DAEMON_SOCKET_PATH}`);
 
-  for (const id of runtimes.keys()) queue.enqueue(id, "startup");
+  for (const p of consentedProjects) queue.enqueue(p.id, "startup");
 
   process.on("SIGINT", () => void shutdown("SIGINT").then(() => process.exit(0)));
   process.on("SIGTERM", () => void shutdown("SIGTERM").then(() => process.exit(0)));

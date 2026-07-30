@@ -243,4 +243,115 @@ describe("review resiste a conteudo hostil e notas danificadas", () => {
     const stuck = raw.includes("status: conflict") && conflicts.length === 0;
     expect(stuck).toBe(false);
   });
+
+  test("linha do usuario identica ao callout de conflito nao e apagada na regeneracao normal", async () => {
+    // Regression: the callout was stripped by filtering every line in the WHOLE
+    // body that matched it verbatim — including one the user legitimately wrote
+    // themselves, deleted on the ordinary no-conflict regeneration path.
+    const { write, read, edit } = await makeVault();
+    await write(generated("v1"));
+    await edit((raw) =>
+      raw.replace(
+        USER_REGION_PLACEHOLDER,
+        "Como funciona o conflito:\n\n> [!warning] O codigo-fonte mudou mas esta nota foi editada manualmente — revise a atualizacao proposta abaixo (`sinapse review`).\n\nAi eu rodo review.",
+      ),
+    );
+
+    await write(generated("v2"));
+
+    const after = await read();
+    expect(after).toContain("Como funciona o conflito:");
+    expect(after).toContain("Ai eu rodo review.");
+  });
+
+  test("bloco scalar do usuario no frontmatter nao tem linhas em branco colapsadas", async () => {
+    // Regression: the whole-frontmatter `\n{3,}` collapse rewrote the inside of a
+    // user's YAML block scalar, silently changing a parsed value.
+    const { write, read, edit } = await makeVault();
+    await write(generated("v1"));
+    await edit((raw) =>
+      raw.replace(
+        "sinapse:",
+        "descricao: |\n  Paragrafo um.\n\n\n  Paragrafo dois.\nsinapse:",
+      ),
+    );
+
+    await write(generated("v2"));
+
+    expect(await read()).toContain("Paragrafo um.\n\n\n  Paragrafo dois.");
+  });
+
+  test("ciclos de propor->aceitar nao acumulam linhas em branco (sem churn no daemon)", async () => {
+    // Regression: insert/remove of the proposed block leaked +2 newlines per
+    // cycle — a note left in conflict for a while grew a wall of blank lines,
+    // and the daemon rewrote it on every single tick even with nothing new to
+    // say.
+    const { dir, write, read, edit } = await makeVault();
+    await write(generated("v1"));
+    await edit((raw) => raw.replace("v1", "EDITADO"));
+
+    await write(generated("proposta-a"));
+    const afterFirstPropose = await read();
+    expect(afterFirstPropose).toContain("EDITADO");
+
+    await acceptProposed(dir, REL);
+    const afterFirstAccept = (await read()).length;
+
+    // Second full cycle: hand-edit again, propose, accept.
+    await edit((raw) => raw.replace("proposta-a", "EDITADO-2"));
+    await write(generated("proposta-b"));
+    await acceptProposed(dir, REL);
+    const afterSecondAccept = (await read()).length;
+
+    // A stable cycle should not grow the file cycle over cycle — the length
+    // difference is only the (bounded) new content, not accumulating markup.
+    const growth = afterSecondAccept - afterFirstAccept;
+    expect(growth).toBeLessThan(200);
+  });
+
+  test("regiao gerada esvaziada pelo usuario e recuperavel, nao presa para sempre", async () => {
+    // Regression: the region regex required a newline before the end marker, so
+    // an EMPTY region never matched at all. hasRegion/replaceRegionContent both
+    // returned null, and the note was stuck reporting "conflict" forever with no
+    // write ever happening — status on disk stayed stale and `sinapse review`
+    // had nothing to show, because a plausible user gesture (clearing the text
+    // to force a fresh analysis) made the delimiters themselves unusable.
+    const { write, read, edit } = await makeVault();
+    await write(generated("v1"));
+    await edit((raw) =>
+      raw.replace(
+        /<!-- sinapse:generated:start -->\n[\s\S]*?<!-- sinapse:generated:end -->/,
+        "<!-- sinapse:generated:start -->\n<!-- sinapse:generated:end -->",
+      ),
+    );
+
+    const outcome = await write(generated("v2"));
+
+    expect(outcome.status).toBe("conflict");
+    expect(outcome.wrote).toBe(true);
+    const after = await read();
+    expect(after).toContain("sinapse:proposed:start");
+    expect(after).toContain("v2");
+  });
+
+  test("delimitador duplicado e tratado como nao verificavel, nunca editado pela metade", async () => {
+    // Regression: a duplicated delimiter (a plausible sync-merge artifact) meant
+    // the non-global region regex only ever touched the FIRST copy on every
+    // future write, leaving a second, stale copy that nothing could ever clean
+    // up — silent, permanent duplication.
+    const { write, read, edit } = await makeVault();
+    await write(generated("v1"));
+    await edit(
+      (raw) =>
+        raw +
+        "\n<!-- sinapse:generated:start -->\nCOPIA DUPLICADA\n<!-- sinapse:generated:end -->\n",
+    );
+
+    const outcome = await write(generated("v2"));
+
+    expect(outcome.status).toBe("conflict");
+    const after = await read();
+    expect(after).toContain("COPIA DUPLICADA");
+    expect(after).toContain("v1");
+  });
 });

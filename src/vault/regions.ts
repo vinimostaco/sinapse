@@ -5,15 +5,21 @@ export type RegionName = "generated" | "user" | "proposed";
  * a file can come back with CRLF endings. Matching only "\n" would make region
  * extraction fail and every scan would report a bogus conflict, so every
  * delimiter match tolerates both endings.
+ *
+ * The newline before the end marker is optional so an EMPTY region still
+ * matches. Requiring it made a note whose generated text the user had cleared
+ * unrecoverable: nothing matched, so nothing could ever be written to it again.
  */
 function regionRegex(name: RegionName): RegExp {
-  return new RegExp(`<!-- sinapse:${name}:start -->\\r?\\n([\\s\\S]*?)\\r?\\n<!-- sinapse:${name}:end -->`);
+  return new RegExp(
+    `<!-- sinapse:${name}:start -->\\r?\\n([\\s\\S]*?)(?:\\r?\\n)?<!-- sinapse:${name}:end -->`,
+  );
 }
 
 /** Matches the whole block including its delimiters (used to strip a region). */
 export function regionBlockRegex(name: RegionName): RegExp {
   return new RegExp(
-    `<!-- sinapse:${name}:start -->\\r?\\n[\\s\\S]*?\\r?\\n<!-- sinapse:${name}:end -->\\r?\\n?`,
+    `<!-- sinapse:${name}:start -->\\r?\\n[\\s\\S]*?(?:\\r?\\n)?<!-- sinapse:${name}:end -->`,
   );
 }
 
@@ -42,3 +48,5 @@ export function extractRegion(body: string, name: RegionName): string | null {
 export function wrapRegion(name: RegionName, content: string): string {
   return `<!-- sinapse:${name}:start -->\n${sanitizeRegionContent(content.trim())}\n<!-- sinapse:${name}:end -->`;
 }
+
+export { regionRegex };

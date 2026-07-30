@@ -15,6 +15,13 @@ import {
   daemonStatus,
   daemonStop,
 } from "./commands/daemon.js";
+import {
+  projectsAdd,
+  projectsConsent,
+  projectsList,
+  projectsRemove,
+  projectsRevoke,
+} from "./commands/projects.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
 
@@ -24,6 +31,12 @@ function printHelp(): void {
   sinapse scan [--force]     Atualiza o vault (só o que mudou; --force reanalisa tudo)
   sinapse review             Revisa notas em conflito (aceitar/manter a sua)
   sinapse dashboard          Painel ao vivo do daemon
+
+  sinapse projects list             Lista projetos habilitados
+  sinapse projects add <caminho>    Habilita um projeto sem refazer o onboarding
+  sinapse projects remove <nome>    Remove um projeto (as notas no vault ficam)
+  sinapse projects consent [nome]   Autoriza envio do codigo a IA (todos, se omitido)
+  sinapse projects revoke <nome>    Revoga o consentimento de um projeto
 
   sinapse daemon start       Inicia o daemon em background
   sinapse daemon stop        Encerra o daemon
@@ -43,6 +56,25 @@ function requireTTY(what: string): boolean {
   console.error(`${what} precisa rodar em um terminal (TTY).`);
   process.exitCode = 1;
   return false;
+}
+
+async function handleProjects(sub: string | undefined, rest: string[]): Promise<void> {
+  switch (sub) {
+    case "list":
+      return projectsList();
+    case "add":
+      return projectsAdd(rest[0]);
+    case "remove":
+      return projectsRemove(rest[0]);
+    case "consent":
+      return projectsConsent(rest[0]);
+    case "revoke":
+      return projectsRevoke(rest[0]);
+    default:
+      console.error(`Subcomando desconhecido: sinapse projects ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
 }
 
 async function handleDaemon(sub: string | undefined, rest: string[]): Promise<void> {
@@ -95,6 +127,9 @@ async function main(): Promise<void> {
 
     case "daemon":
       return handleDaemon(rest[0], rest.slice(1));
+
+    case "projects":
+      return handleProjects(rest[0], rest.slice(1));
 
     case "review": {
       const config = await loadConfig();

@@ -37,6 +37,13 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
   await vault.init();
 
   for (const project of projects) {
+    if (!project.consented) {
+      // Sending a project's code to a third-party engine requires opt-in per
+      // spec.md — silently skipping (not defaulting to "yes") is what makes
+      // `sinapse projects consent` a real gate rather than a formality.
+      console.log(`\n${project.name}: sem consentimento — rode \`sinapse projects consent ${project.name}\`.`);
+      continue;
+    }
     console.log(`\nEscaneando ${project.name} (${project.path})...`);
     try {
       const outcome = await analyzeProject({
@@ -66,6 +73,11 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
       if (outcome.modulesDropped.length > 0) {
         // Never let a cap silently reduce coverage.
         console.log(`  fora do limite: ${outcome.modulesDropped.join(", ")}`);
+      }
+      if (outcome.sourceTruncated) {
+        console.log(
+          "  aviso: projeto tem mais arquivos do que o orcamento de fingerprint cobre — algumas mudancas podem nao ser detectadas.",
+        );
       }
     } catch (err) {
       console.error(`  Erro ao analisar ${project.name}: ${(err as Error).message}`);

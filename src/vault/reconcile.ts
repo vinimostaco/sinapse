@@ -14,8 +14,18 @@ import { extractRegion, normalizeForHash, sanitizeRegionContent } from "./region
 import { renderNewNote } from "./templates.js";
 import type { GeneratedNoteInput, NoteStatus } from "./types.js";
 
-function buildMeta(input: GeneratedNoteInput, noteHash: string, status: NoteStatus) {
+function buildMeta(
+  input: GeneratedNoteInput,
+  noteHash: string,
+  status: NoteStatus,
+  existing: Record<string, unknown> | null = null,
+) {
   return {
+    // Spread first so unknown keys survive: rebuilding this mapping from scratch
+    // deleted anything a newer schema_version (or the user) had put under
+    // `sinapse:` — review.ts already preserved them, so the two write paths
+    // disagreed about who owns the block.
+    ...(existing ?? {}),
     managed: true,
     source_paths: input.sourcePaths,
     source_hash: input.sourceHash,
@@ -59,7 +69,13 @@ export function reconcileNote(
   const status = typeof meta?.status === "string" ? (meta.status as NoteStatus) : undefined;
 
   const currentGeneratedRegion = extractRegion(body, "generated");
-  const generatedRegionIntact = currentGeneratedRegion !== null && hasRegion(body, "generated");
+  // A duplicated delimiter (sync-merge artifact) means the non-global regex only
+  // ever touches the first copy, leaving a second one stale forever — that is
+  // corruption the state machine can't repair, so treat it the same as a
+  // damaged region rather than silently editing just one of the two.
+  const startCount = (body.match(/<!-- sinapse:generated:start -->/g) ?? []).length;
+  const generatedRegionIntact =
+    currentGeneratedRegion !== null && hasRegion(body, "generated") && startCount === 1;
   const currentGeneratedHash = generatedRegionIntact
     ? sha256(normalizeForHash(currentGeneratedRegion))
     : null;
@@ -84,15 +100,29 @@ export function reconcileNote(
     return {
       status: "current",
       content: joinNote(
-        replaceSinapseBlock(frontmatterRaw, buildMeta(input, newGeneratedHash, "current")),
+        replaceSinapseBlock(frontmatterRaw, buildMeta(input, newGeneratedHash, "current", meta)),
         removeProposedRegion(nextBody, CONFLICT_CALLOUT),
       ),
     };
   }
 
   if (currentGeneratedHash !== null && newGeneratedHash === currentGeneratedHash) {
-    // The user's edit happens to match what we would generate — nothing to propose.
-    return { status: "user-override", content: existingRaw };
+    // The user's edit happens to match what we would generate — nothing to
+    // propose. Only rewrite the file when the status actually changes, so a
+    // note that is already user-override doesn't get rewritten every scan.
+    if (status === "user-override" || meta === null) {
+      return { status: "user-override", content: existingRaw };
+    }
+    return {
+      status: "user-override",
+      content: joinNote(
+        replaceSinapseBlock(
+          frontmatterRaw,
+          buildMeta(input, currentGeneratedHash, "user-override", meta),
+        ),
+        removeProposedRegion(body, CONFLICT_CALLOUT),
+      ),
+    };
   }
 
   const existingProposed = extractRegion(body, "proposed");
@@ -125,7 +155,7 @@ export function reconcileNote(
   return {
     status: "conflict",
     content: joinNote(
-      replaceSinapseBlock(frontmatterRaw, buildMeta(input, anchorHash, "conflict")),
+      replaceSinapseBlock(frontmatterRaw, buildMeta(input, anchorHash, "conflict", meta)),
       proposedBody,
     ),
   };

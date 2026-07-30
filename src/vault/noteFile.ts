@@ -1,7 +1,7 @@
 import yaml from "js-yaml";
-import { regionBlockRegex, sanitizeRegionContent, type RegionName } from "./regions.js";
+import { sanitizeRegionContent, type RegionName } from "./regions.js";
 
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n?---\r?\n?/;
 
 export interface SplitNote {
   /** Raw YAML text between the --- fences, exactly as written. */
@@ -12,12 +12,13 @@ export interface SplitNote {
 /**
  * Surgical note editing.
  *
- * Rebuilding a note from a template destroyed anything the template did not
- * know about: every user-added frontmatter property, a renamed H1, sections the
- * user added outside the delimited regions. The region markers are HTML
- * comments that Obsidian hides, so users cannot even see where the "safe zone"
- * ends. Everything here therefore edits the existing text in place and touches
- * nothing else.
+ * Rebuilding a note from a template destroyed anything the template did not know
+ * about: every user-added frontmatter property, a renamed H1, sections the user
+ * added outside the delimited regions. The region markers are HTML comments that
+ * Obsidian hides, so users cannot even see where the "safe zone" ends.
+ * Everything here therefore edits the existing text in place and touches nothing
+ * else — in particular, no operation may ever scan the whole note for something
+ * to remove or rewrite.
  */
 export function splitNote(raw: string): SplitNote {
   const match = raw.match(FRONTMATTER_RE);
@@ -56,9 +57,10 @@ export function replaceSinapseBlock(
     endIdx++;
   }
 
-  return [...lines.slice(0, startIdx), dumped, ...lines.slice(endIdx)]
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n");
+  // No whole-frontmatter cleanup pass: collapsing blank runs here rewrote the
+  // inside of a user's block scalar (`descricao: |`), silently changing a value
+  // they authored.
+  return [...lines.slice(0, startIdx), dumped, ...lines.slice(endIdx)].join("\n");
 }
 
 /** Reads the `sinapse:` metadata, or null when the frontmatter cannot be parsed. */
@@ -77,7 +79,7 @@ export function readSinapseMeta(frontmatterRaw: string | null): Record<string, u
 
 function regionRegexCapturing(name: RegionName): RegExp {
   return new RegExp(
-    `(<!-- sinapse:${name}:start -->\\r?\\n)([\\s\\S]*?)(\\r?\\n<!-- sinapse:${name}:end -->)`,
+    `(<!-- sinapse:${name}:start -->\\r?\\n)([\\s\\S]*?)((?:\\r?\\n)?<!-- sinapse:${name}:end -->)`,
   );
 }
 
@@ -87,8 +89,8 @@ export function hasRegion(body: string, name: RegionName): boolean {
 
 /**
  * Swaps a region's inner content, keeping the surrounding text byte-identical.
- * Returns null when the region is absent or its delimiters are damaged — the
- * caller must then refuse to write rather than invent a replacement.
+ * Returns null when the region is absent — the caller must then refuse to write
+ * rather than invent a replacement.
  */
 export function replaceRegionContent(
   body: string,
@@ -96,23 +98,37 @@ export function replaceRegionContent(
   content: string,
 ): string | null {
   const re = regionRegexCapturing(name);
-  const match = body.match(re);
-  if (!match) return null;
+  if (!re.test(body)) return null;
   const replacement = sanitizeRegionContent(content.trim());
   // A replacer function, not a string: `$&`, `$'` and `` $` `` inside AI prose
   // would otherwise be interpreted as substitution patterns and splice unrelated
   // parts of the note into the region.
-  return body.replace(re, (_full, open: string, _old: string, close: string) =>
-    `${open}${replacement}${close}`,
+  return body.replace(re, (_full, open: string, _old: string, close: string) => {
+    const closer = close.startsWith("\n") || close.startsWith("\r") ? close : `\n${close}`;
+    return `${open}${replacement}${closer}`;
+  });
+}
+
+/**
+ * Matches the callout together with the proposed block it belongs to. Removing
+ * the callout by filtering the whole body deleted an identical line a user had
+ * legitimately written inside their own region — on the ordinary regeneration
+ * path, not just on review.
+ */
+function proposedBlockWithCallout(calloutLine: string): RegExp {
+  const escaped = calloutLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `(?:\\r?\\n)*(?:${escaped}(?:\\r?\\n)*)?<!-- sinapse:proposed:start -->\\r?\\n[\\s\\S]*?(?:\\r?\\n)?<!-- sinapse:proposed:end -->(?:\\r?\\n)*`,
   );
 }
 
 export function removeProposedRegion(body: string, calloutLine: string): string {
-  return body
-    .replace(regionBlockRegex("proposed"), "")
-    .split("\n")
-    .filter((line) => line.trim() !== calloutLine.trim())
-    .join("\n");
+  const re = proposedBlockWithCallout(calloutLine);
+  if (!re.test(body)) return body;
+  // Leave exactly one blank line where the block was, so repeated
+  // propose → remove cycles do not accumulate newlines and rewrite the file
+  // (churn on a synced vault) every single scan.
+  return body.replace(re, "\n\n");
 }
 
 /** Inserts the proposal immediately after the generated block, touching nothing else. */
@@ -121,14 +137,14 @@ export function insertProposedRegion(
   content: string,
   calloutLine: string,
 ): string | null {
-  const genRe = regionBlockRegex("generated");
+  const genRe = regionRegexCapturing("generated");
   if (!genRe.test(body)) return null;
   const block = [
     calloutLine,
     "",
-    `<!-- sinapse:proposed:start -->`,
+    "<!-- sinapse:proposed:start -->",
     sanitizeRegionContent(content.trim()),
-    `<!-- sinapse:proposed:end -->`,
+    "<!-- sinapse:proposed:end -->",
   ].join("\n");
-  return body.replace(genRe, (full) => `${full.replace(/\r?\n$/, "")}\n\n${block}\n`);
+  return body.replace(genRe, (full) => `${full}\n\n${block}`);
 }

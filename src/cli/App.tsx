@@ -23,6 +23,7 @@ type Step =
   | { kind: "vaultPath"; ctx: Ctx; label: string }
   | { kind: "detectingEngines"; ctx: Ctx }
   | { kind: "enginePick"; ctx: Ctx; detected: DetectedAdapter[] }
+  | { kind: "consent"; ctx: Ctx }
   | { kind: "saving"; ctx: Ctx }
   | { kind: "done"; ctx: Ctx }
   | { kind: "error"; message: string };
@@ -35,6 +36,8 @@ interface Ctx {
   /** false when the user pointed at a vault they already have. */
   vaultIsNew: boolean;
   aiEngineId: string;
+  /** Paths of projects the user explicitly agreed to send to the AI engine. */
+  consentedPaths: Set<string>;
 }
 
 export function App(): React.ReactElement {
@@ -104,6 +107,7 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
       enabledAt: now,
       vaultSubpath: id,
       lastFullScan: null,
+      consented: ctx.consentedPaths.has(p.path),
     };
   });
   await saveProjects(projects);
@@ -162,6 +166,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           vaultPath: DEFAULT_VAULT_PATH,
           vaultIsNew: true,
           aiEngineId: "",
+          consentedPaths: new Set(),
         };
         return renderVaultChoice(ctx, setStep);
       }
@@ -180,6 +185,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
                   vaultPath: DEFAULT_VAULT_PATH,
                   vaultIsNew: true,
                   aiEngineId: "",
+                  consentedPaths: new Set(),
                 },
               })
             }
@@ -232,11 +238,33 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
               label: `${d.adapter.displayName}${d.detection.canIncurCost ? " (pode gerar custo)" : ""}`,
               value: d.adapter.id,
             }))}
-            onSelect={(item) => setStep({ kind: "saving", ctx: { ...step.ctx, aiEngineId: item.value } })}
+            onSelect={(item) => setStep({ kind: "consent", ctx: { ...step.ctx, aiEngineId: item.value } })}
           />
         </Box>
       );
     }
+
+    case "consent":
+      return (
+        <Box flexDirection="column">
+          <Text>
+            Selecione quais projetos podem ter o codigo enviado para{" "}
+            <Text bold>{step.ctx.aiEngineId}</Text>:
+          </Text>
+          <Text dimColor>
+            Nada e enviado sem consentimento explicito — nenhum projeto vem pre-selecionado.
+          </Text>
+          <MultiSelect
+            items={step.ctx.selected.map((p) => ({ label: p.name, value: p.path, hint: p.path }))}
+            onSubmit={(consented) =>
+              setStep({
+                kind: "saving",
+                ctx: { ...step.ctx, consentedPaths: new Set(consented) },
+              })
+            }
+          />
+        </Box>
+      );
 
     case "saving":
       return <Text color="cyan">Salvando configuracao...</Text>;
@@ -247,9 +275,15 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           <Text color="green">Configuracao concluida.</Text>
           <Text>Vault: {step.ctx.vaultPath}</Text>
           <Text>Projetos habilitados: {step.ctx.selected.length}</Text>
+          <Text>Com consentimento para envio a IA: {step.ctx.consentedPaths.size}</Text>
           <Text>Motor de IA: {step.ctx.aiEngineId}</Text>
           <Box marginTop={1}>
             <Text dimColor>Rode `sinapse scan` para gerar as notas no vault.</Text>
+            {step.ctx.consentedPaths.size < step.ctx.selected.length ? (
+              <Text dimColor>
+                Use `sinapse projects consent &lt;nome&gt;` para liberar os demais depois.
+              </Text>
+            ) : null}
           </Box>
           <ExitOnMount exit={exit} />
         </Box>
