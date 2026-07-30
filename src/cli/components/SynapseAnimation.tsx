@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Text } from "ink";
+import { Box, Text } from "ink";
 import { ACCENT, COLORS } from "../theme.js";
 
 interface Props {
@@ -55,10 +55,20 @@ const EDGE_DEFS: Array<[number, number]> = [
 const EDGE_COOLDOWN_MS = 320;
 const FIRE_COOLDOWN_MS = 220;
 const MAX_HOPS = 3;
+// Terminal character cells are roughly twice as tall as they are wide, so
+// laying the network out across the FULL cols x rows box (cols is usually
+// far bigger than rows, to fill terminal width) drew it squashed into a wide
+// flat strip. Confining it to a centered sub-region whose column count is
+// ~2x its row count keeps the network visually proportioned, with the
+// leftover columns as padding either side.
+const CHAR_ASPECT = 2;
 
 function buildNetwork(cols: number, rows: number): { neurons: Neuron[]; edges: Edge[] } {
+  const usableCols = Math.max(1, Math.min(cols, Math.round(rows * CHAR_ASPECT)));
+  const xOffset = (cols - usableCols) / 2;
+
   const neurons: Neuron[] = NEURON_DEFS.map((d) => ({
-    x: d.x * (cols - 1),
+    x: xOffset + d.x * (usableCols - 1),
     y: d.y * (rows - 1),
     pace: d.pace,
     brightness: 0.1 + Math.random() * 0.05,
@@ -126,7 +136,7 @@ export function SynapseAnimation({ width = 56, height = 10, tickMs = 90 }: Props
   const state = useRef(buildNetwork(cols, rows));
   const pulses = useRef<Pulse[]>([]);
   const lastT = useRef<number | null>(null);
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -200,10 +210,20 @@ export function SynapseAnimation({ width = 56, height = 10, tickMs = 90 }: Props
       });
       return runs;
     });
-  }, [cols, rows]);
+    // `tick` is otherwise unused here — it exists only to force this memo to
+    // recompute every frame. Without it, cols/rows never change after mount,
+    // so the grid froze on its very first frame despite the interval driving
+    // re-renders (state.current/pulses.current mutated, but nothing read them
+    // again).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cols, rows, tick]);
 
   return (
-    <>
+    // Ink's Box defaults to flexDirection "row", and callers of this
+    // component don't all set "column" on their wrapper — without this own
+    // column Box, the per-row <Text> siblings below got laid out side by
+    // side instead of stacked, so the whole grid rendered as one long line.
+    <Box flexDirection="column">
       {rowsOut.map((runs, y) => (
         // eslint-disable-next-line react/no-array-index-key
         <Text key={y}>
@@ -220,6 +240,6 @@ export function SynapseAnimation({ width = 56, height = 10, tickMs = 90 }: Props
           )}
         </Text>
       ))}
-    </>
+    </Box>
   );
 }
