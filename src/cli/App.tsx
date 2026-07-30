@@ -200,11 +200,22 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
       );
 
     case "projects": {
-      if (step.discovered.length === 0) {
+      // Folders that only have a package.json/pyproject.toml/etc but no configured
+      // git remote are usually vendored SDKs or example dirs bundled inside some
+      // other tool, not projects the user actually works on — a remote is the
+      // signal that this is a real repo the user cloned on purpose.
+      const withRemote = step.discovered.filter((p) => p.remoteUrl);
+      const skipped = step.discovered.length - withRemote.length;
+
+      if (withRemote.length === 0) {
         return (
           <Box flexDirection="column">
-            <Panel title="Nenhum projeto encontrado" color="yellow">
-              <Text color="yellow">Nenhum projeto encontrado em {step.root}.</Text>
+            <Panel title="Nenhum repositorio encontrado" color="yellow">
+              <Text color="yellow">
+                {step.discovered.length === 0
+                  ? `Nenhum projeto encontrado em ${step.root}.`
+                  : `${step.discovered.length} pasta(s) com marcador de projeto encontradas em ${step.root}, mas nenhuma com remote git configurado.`}
+              </Text>
               <Text dimColor>
                 Marcadores procurados: .git, package.json, pyproject.toml, go.mod, Cargo.toml, etc.
               </Text>
@@ -217,7 +228,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         const ctx: Ctx = {
           mode: step.mode,
           root: step.root,
-          selected: step.discovered,
+          selected: withRemote,
           vaultPath: DEFAULT_VAULT_PATH,
           vaultIsNew: true,
           aiEngineId: "",
@@ -226,9 +237,14 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         return renderVaultChoice(ctx, setStep);
       }
       return (
-        <Panel title={`Selecionar projetos (${step.discovered.length} encontrados)`}>
+        <Panel title={`Selecionar projetos (${withRemote.length} encontrados)`}>
+          {skipped > 0 ? (
+            <Text dimColor>
+              {skipped} pasta(s) sem remote git configurado foram ignoradas (ex: SDKs vendorizados).
+            </Text>
+          ) : null}
           <MultiSelect
-            items={step.discovered.map((p) => ({ label: p.name, value: p, hint: p.path }))}
+            items={withRemote.map((p) => ({ label: p.name, value: p, hint: p.path }))}
             onSubmit={(selected) =>
               setStep({
                 kind: "vaultChoice",

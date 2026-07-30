@@ -94,4 +94,77 @@ describe("descoberta de projetos", () => {
 
     expect(found.some((p) => p.name === "alvo")).toBe(true);
   });
+
+  test("le a remote url de origin quando o projeto tem .git", async () => {
+    const { discoverProjects } = await import("../src/core/scanner.js");
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+
+    const withRemote = await tmpDir("git-com-remote");
+    await fsp.writeFile(nodePath.join(withRemote, "package.json"), '{"name":"com-remote"}');
+    await fsp.mkdir(nodePath.join(withRemote, ".git"));
+    await fsp.writeFile(
+      nodePath.join(withRemote, ".git", "config"),
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = git@github.com:user/com-remote.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+    );
+
+    const semRemote = await tmpDir("git-sem-remote");
+    await fsp.writeFile(nodePath.join(semRemote, "package.json"), '{"name":"sem-remote"}');
+    await fsp.mkdir(nodePath.join(semRemote, ".git"));
+
+    const semGit = await tmpDir("sem-git");
+    await fsp.writeFile(nodePath.join(semGit, "package.json"), '{"name":"sem-git"}');
+
+    const found = await discoverProjects([withRemote, semRemote, semGit]);
+
+    expect(found.find((p) => p.name === "com-remote")?.remoteUrl).toBe(
+      "git@github.com:user/com-remote.git",
+    );
+    expect(found.find((p) => p.name === "sem-remote")?.remoteUrl).toBeNull();
+    expect(found.find((p) => p.name === "sem-git")?.remoteUrl).toBeNull();
+  });
+
+  test("nome vem da remote url, nao do package.json, quando eles divergem", async () => {
+    const { discoverProjects } = await import("../src/core/scanner.js");
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+
+    const dir = await tmpDir("ads-propostas");
+    // Pacote real da eletromidia: package.json tem "name":"eletro" mas o repo
+    // no GitHub (e a pasta local) se chama "ads-propostas" — o nome exibido
+    // precisa ser o do repo, nao esse valor generico interno.
+    await fsp.writeFile(nodePath.join(dir, "package.json"), '{"name":"eletro"}');
+    await fsp.mkdir(nodePath.join(dir, ".git"));
+    await fsp.writeFile(
+      nodePath.join(dir, ".git", "config"),
+      '[remote "origin"]\n\turl = https://github.com/eletromidia/ads-propostas.git\n',
+    );
+
+    const found = await discoverProjects([dir]);
+
+    expect(found[0]?.name).toBe("ads-propostas");
+  });
+
+  test("marcador sem remote nao interrompe a busca por repos reais mais fundo", async () => {
+    // Regression: um package.json perdido direto na raiz do scan (ex: $HOME)
+    // fazia a busca parar ali mesmo, escondendo todo repo de verdade abaixo.
+    const { discoverProjects } = await import("../src/core/scanner.js");
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+
+    const root = await tmpDir("home-com-lixo");
+    await fsp.writeFile(nodePath.join(root, "package.json"), '{"dependencies":{}}');
+
+    const realRepo = nodePath.join(root, "projetos", "meu-repo");
+    await fsp.mkdir(realRepo, { recursive: true });
+    await fsp.mkdir(nodePath.join(realRepo, ".git"));
+    await fsp.writeFile(
+      nodePath.join(realRepo, ".git", "config"),
+      '[remote "origin"]\n\turl = https://github.com/user/meu-repo.git\n',
+    );
+
+    const found = await discoverProjects([root]);
+
+    expect(found.some((p) => p.name === "meu-repo" && p.remoteUrl)).toBe(true);
+  });
 });

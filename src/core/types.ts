@@ -49,4 +49,6 @@ export interface DiscoveredProject {
   name: string;
   markers: string[];
   isWorkspaceMember: boolean;
+  /** "origin" remote URL read from .git/config, or null when there's no .git or no remote configured. */
+  remoteUrl: string | null;
 }
