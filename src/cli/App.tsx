@@ -8,6 +8,7 @@ import { Panel } from "./components/Panel.js";
 import { HelpBar } from "./components/HelpBar.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
+import { SynapseAnimation } from "./components/SynapseAnimation.js";
 import { discoverProjects } from "../core/scanner.js";
 import { DEFAULT_VAULT_PATH, expandUserPath } from "../core/paths.js";
 import { ensureSinapseHome, saveConfig, saveProjects } from "../core/config.js";
@@ -277,6 +278,9 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
       return (
         <Panel title="Motor de IA">
           <Text color="cyan">Detectando motores de IA disponiveis na maquina...</Text>
+          <Box marginTop={1}>
+            <SynapseAnimation width={48} height={7} />
+          </Box>
         </Panel>
       );
 

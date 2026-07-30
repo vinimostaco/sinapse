@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import React from "react";
 import { render } from "ink";
-import { App } from "./App.js";
+import { Bootstrap } from "./Bootstrap.js";
 import { DashboardApp } from "./DashboardApp.js";
 import { ReviewApp } from "./ReviewApp.js";
 import { runScan } from "./commands/scan.js";
@@ -109,7 +109,7 @@ async function main(): Promise<void> {
 
   switch (command) {
     case undefined:
-      if (requireTTY("O onboarding interativo")) render(<App />);
+      if (requireTTY("O onboarding interativo")) render(<Bootstrap />);
       return;
 
     case "scan": {
