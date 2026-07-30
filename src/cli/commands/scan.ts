@@ -1,6 +1,8 @@
 import { getAdapter } from "../../adapters/registry.js";
 import { analyzeProject } from "../../core/analyzeProject.js";
 import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
+import { writeRelationsNote } from "../../core/relations/note.js";
+import { scanRelations } from "../../core/relations/scan.js";
 import { ObsidianVaultBackend } from "../../vault/obsidian.js";
 
 /**
@@ -85,5 +87,18 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
   }
 
   await saveProjects(projects);
+
+  // Local/CPU-only, same as the projectIndex.json refresh above — recomputed
+  // silently on every scan, no separate command required for the common case.
+  const { outcome, relations } = await scanRelations(projects);
+  if (outcome.eligibleProjects >= 2) {
+    await writeRelationsNote(vault, projects, relations, config.reconcileStrategy);
+    console.log(
+      `\nRelacoes entre projetos: ${outcome.newProposed} nova(s) candidata(s) (${relations.length} total).`,
+    );
+    const pending = relations.filter((r) => r.status === "proposed").length;
+    if (pending > 0) console.log(`${pending} aguardando revisao — rode \`sinapse relations review\`.`);
+  }
+
   console.log(`\nVault: ${config.vault.path}`);
 }

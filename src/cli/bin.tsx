@@ -4,6 +4,7 @@ import { render } from "ink";
 import { Bootstrap } from "./Bootstrap.js";
 import { DashboardApp } from "./DashboardApp.js";
 import { ReviewApp } from "./ReviewApp.js";
+import { RelationsReviewApp } from "./RelationsReviewApp.js";
 import { runScan } from "./commands/scan.js";
 import {
   daemonInstall,
@@ -22,6 +23,8 @@ import {
   projectsRemove,
   projectsRevoke,
 } from "./commands/projects.js";
+import { relationsList, relationsScan } from "./commands/relations.js";
+import { getAdapter } from "../adapters/registry.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
 
@@ -37,6 +40,10 @@ function printHelp(): void {
   sinapse projects remove <nome>    Remove um projeto (as notas no vault ficam)
   sinapse projects consent [nome]   Autoriza envio do codigo a IA (todos, se omitido)
   sinapse projects revoke <nome>    Revoga o consentimento de um projeto
+
+  sinapse relations scan     Detecta candidatas de relacao entre projetos (heuristica local)
+  sinapse relations review   Revisa candidatas pendentes (aceitar/rejeitar com motivo)
+  sinapse relations list     Lista todas as relacoes e seus status
 
   sinapse daemon start       Inicia o daemon em background
   sinapse daemon stop        Encerra o daemon
@@ -72,6 +79,43 @@ async function handleProjects(sub: string | undefined, rest: string[]): Promise<
       return projectsRevoke(rest[0]);
     default:
       console.error(`Subcomando desconhecido: sinapse projects ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+async function handleRelations(sub: string | undefined, _rest: string[]): Promise<void> {
+  switch (sub) {
+    case "scan":
+      return relationsScan();
+    case "list":
+      return relationsList();
+    case "review": {
+      const config = await loadConfig();
+      if (!config) {
+        console.error("Nenhuma configuracao encontrada. Rode `sinapse` primeiro.");
+        process.exitCode = 1;
+        return;
+      }
+      const adapter = getAdapter(config.aiEngine.adapterId);
+      if (!adapter) {
+        console.error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado no registro de adapters.`);
+        process.exitCode = 1;
+        return;
+      }
+      if (requireTTY("A revisao de relacoes")) {
+        render(
+          <RelationsReviewApp
+            vaultPath={config.vault.path}
+            reconcileStrategy={config.reconcileStrategy}
+            adapter={adapter}
+          />,
+        );
+      }
+      return;
+    }
+    default:
+      console.error(`Subcomando desconhecido: sinapse relations ${sub ?? ""}\n`);
       printHelp();
       process.exitCode = 1;
   }
@@ -130,6 +174,9 @@ async function main(): Promise<void> {
 
     case "projects":
       return handleProjects(rest[0], rest.slice(1));
+
+    case "relations":
+      return handleRelations(rest[0], rest.slice(1));
 
     case "review": {
       const config = await loadConfig();

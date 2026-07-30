@@ -24,7 +24,7 @@ async function readDirSafe(dir: string) {
   }
 }
 
-async function readPackageJsonSafe(dir: string): Promise<Record<string, unknown> | null> {
+export async function readPackageJsonSafe(dir: string): Promise<Record<string, unknown> | null> {
   try {
     const raw = await fs.readFile(path.join(dir, "package.json"), "utf8");
     return JSON.parse(raw) as Record<string, unknown>;

@@ -4,7 +4,7 @@ import path from "node:path";
 import { createIgnoreMatcher } from "./ignore.js";
 
 /** Extensions treated as source worth describing. Keeps binaries out of prompts. */
-const SOURCE_EXTENSIONS = new Set([
+export const SOURCE_EXTENSIONS = new Set([
   ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte",
   ".py", ".rb", ".go", ".rs", ".java", ".kt", ".swift", ".scala",
   ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".php", ".ex", ".exs",

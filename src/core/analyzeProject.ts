@@ -60,7 +60,8 @@ function moduleWikilink(project: ProjectRecord, mod: { slug: string; label: stri
   return `[[Sinapse/${project.vaultSubpath}/Modules/${mod.slug}|${mod.label}]]`;
 }
 
-function indexWikilink(project: ProjectRecord): string {
+/** Exported for reuse by the cross-project relations note (relations/note.ts). */
+export function indexWikilink(project: ProjectRecord): string {
   return `[[Sinapse/${project.vaultSubpath}/_index|${project.name}]]`;
 }
 
