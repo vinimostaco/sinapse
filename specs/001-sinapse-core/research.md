@@ -149,6 +149,85 @@ e um padrao com barra era aplicado em qualquer profundidade em vez de ancorado.
 Renomear ou mover um diretorio de projeto gera um novo id (derivado do caminho),
 logo um novo `vaultSubpath`: a nota antiga fica orfa em vez de ser atualizada.
 
+## Rodada de adapters (Fase 3)
+
+### O ambiente mudou desde o planejamento
+
+O `research.md` registrava `gemini` como não instalado. Ele está — e checar isso
+em vez de confiar na anotação derrubou uma suposição errada que já estava no
+código: assumi que a CLI do Gemini entraria em modo não-interativo sozinha
+quando o stdin não fosse um TTY. O `--help` da v0.33.0 diz o contrário: ela
+"defaults to interactive mode", e só sai disso com `-p`. Uma chamada de teste
+confirmou que `-p "" -o json` funciona, e que o `-p` anexa o stdin ao prompt —
+então o conteúdo continua indo por stdin e o argv fica mínimo.
+
+Lição: dado de ambiente registrado numa rodada anterior é hipótese, não fato.
+Custou um `--help` verificar.
+
+### Motores que saem com código 0 em caso de erro
+
+A mesma chamada revelou que o `gemini` reporta falha *dentro* do JSON
+(`{"error":{"message":"...GEMINI_API_KEY..."}}`) e ainda assim sai com código 0.
+Como o `runCli` resolve em código 0, o erro chegava ao parser como um payload
+sem análise e virava "analise vazia" — mensagem que aponta para o lugar errado.
+`analysisOutput.ts` passou a reconhecer o envelope de erro antes de procurar a
+análise. Invariante: **código de saída não é o único canal de falha de uma CLI.**
+
+### Grau de validação como dado de produto, não nota de rodapé
+
+Cinco adapters novos, cada um com um grau diferente de confiança: Ollama
+exercitado contra servidor real, Gemini com flags verificadas mas resposta de
+sucesso não, Codex e Copilot só com flags inferidas de documentação. Enterrar
+isso num comentário seria mentir por omissão para quem escolhe o motor no
+onboarding.
+
+Duas consequências no código: `detect()` nunca devolve `confidence: "high"` para
+um motor cujas flags não foram verificadas, e a ordem do registro coloca os
+exercitados primeiro. E como o problema mais provável de um adapter não validado
+é uma flag errada, cada CLI aceita `SINAPSE_<ID>_ARGS` — quem tem a ferramenta
+instalada corrige sem esperar release.
+
+### Isolamento sem flag de ferramentas
+
+O invariante "o motor não decide o que pode ler" foi estabelecido com
+`--tools ""` do Claude Code, verificado empiricamente. Nenhuma das outras CLIs
+tem equivalente que se pudesse validar aqui, e passar uma flag inventada é pior
+que não passar: uma flag desconhecida derruba a chamada inteira.
+
+A saída foi negar o que ler em vez de proibir a leitura — as demais CLIs rodam
+num diretório temporário vazio. As ferramentas de arquivo delas ficam ancoradas
+no diretório de trabalho, e ele não tem nada. O Sinapse já injeta no prompt o que
+o modelo deve ver, então nenhum adapter precisa do diretório do projeto. O Claude
+Code continua rodando dentro do projeto por ser o caminho já verificado de ponta
+a ponta.
+
+Risco residual, documentado em vez de escondido: uma CLI que leia caminho
+absoluto fora do workspace sem aprovação não é barrada por isso. Ollama e as APIs
+diretas não têm superfície de ferramenta nenhuma — é o que torna o Ollama a
+resposta real para projeto sensível.
+
+### Prazo é da cadeia, não do motor
+
+O fallback encadeado repartiu o mesmo prazo entre todos os motores em vez de dar
+o timeout cheio a cada um. Com três motores a cinco minutos, um projeto cujos
+motores estivessem todos travados prenderia um slot da fila por quinze minutos —
+o invariante "nenhuma chamada de IA sem prazo" da Fase 2 vale para a cadeia
+inteira, não só para cada elo.
+
+### API key direta com `fetch`, sem SDK de provedor
+
+Três provedores atrás da mesma interface (Anthropic, OpenAI, Google), com
+chamadas simples: um POST, sem streaming, sem ferramentas, sem estado. Usar o SDK
+oficial de cada um significaria três dependências novas num binário autocontido
+que hoje tem cinco no total, e ainda assim exigiria tratamento assimétrico. A
+orientação padrão da Anthropic para TypeScript é usar o `@anthropic-ai/sdk` — o
+desvio é consciente e fica registrado aqui.
+
+Dois detalhes que vieram junto: a key vai por header também no Google (na query
+string ela vaza em log de proxy), e uma recusa do classificador chega como HTTP
+200 com `content` vazio — ler `content[0]` às cegas transformaria isso num erro de
+parsing enganoso.
+
 ## Relações entre projetos: heurística local primeiro, IA só na interpretação
 
 O caminho óbvio seria mandar dois projetos para o motor de IA e perguntar "esses se

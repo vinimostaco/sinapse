@@ -24,7 +24,7 @@ import {
   projectsRevoke,
 } from "./commands/projects.js";
 import { relationsList, relationsScan } from "./commands/relations.js";
-import { getAdapter } from "../adapters/registry.js";
+import { resolveEngineAdapter } from "../adapters/registry.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
 
@@ -97,7 +97,7 @@ async function handleRelations(sub: string | undefined, _rest: string[]): Promis
         process.exitCode = 1;
         return;
       }
-      const adapter = getAdapter(config.aiEngine.adapterId);
+      const adapter = resolveEngineAdapter(config.aiEngine);
       if (!adapter) {
         console.error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado no registro de adapters.`);
         process.exitCode = 1;

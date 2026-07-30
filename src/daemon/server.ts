@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import net from "node:net";
-import { getAdapter } from "../adapters/registry.js";
+import { resolveEngineAdapter } from "../adapters/registry.js";
 import { analyzeProject } from "../core/analyzeProject.js";
 import { ensureSinapseHome, loadConfig, loadProjects, saveProjects } from "../core/config.js";
 import { DAEMON_PID_PATH, DAEMON_SOCKET_PATH } from "../core/paths.js";
@@ -41,7 +41,7 @@ export async function runDaemon(): Promise<void> {
   const config = await loadConfig();
   if (!config) throw new Error("Nenhuma configuracao encontrada. Rode `sinapse` primeiro.");
 
-  const adapter = getAdapter(config.aiEngine.adapterId);
+  const adapter = resolveEngineAdapter(config.aiEngine);
   if (!adapter) throw new Error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado.`);
 
   const projects = await loadProjects();

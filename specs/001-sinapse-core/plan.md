@@ -76,7 +76,40 @@ Registro ordenado e plugável de adapters candidatos:
 Cada adapter expõe `canIncurCost` para o dashboard avisar sobre chamadas não supervisionadas
 com custo real. Toda invocação usa array de argumentos, nunca string de shell (princípio 5
 da constituição). Novos adapters são um arquivo implementando `detect()`/`invoke()`,
-auto-registrado — pensado para a Fase 3.
+auto-registrado.
+
+**Encanamento compartilhado**: `runCli.ts` (spawn com prompt por stdin e prazo obrigatório)
+e `analysisOutput.ts` (montagem do prompt + validação da saída). Um único ponto onde a saída
+do motor deixa de ser texto não confiável, para que trocar de motor não mude o formato do
+vault.
+
+**Grau de validação, por adapter** — a ordem do registro reflete isso, e `detect()` nunca
+reporta `confidence: "high"` para um motor cujas flags não foram verificadas:
+- `claude-code`, `ollama`: exercitados de ponta a ponta.
+- `gemini-cli`: modo headless verificado contra a CLI real (v0.33.0). A suposição original
+  — "stdin não-TTY basta" — estava errada: a CLI só sai do modo interativo com `-p`. Como
+  `-p` aceita string vazia e anexa o stdin, o prompt continua indo por stdin e o argv fica
+  mínimo. A resposta de sucesso em si não pôde ser exercitada (sem `GEMINI_API_KEY`).
+- `direct-api-key`: exercitado contra servidor falso; nunca contra os provedores reais.
+- `codex`, `github-copilot-cli`: flags inferidas de documentação, não verificadas.
+
+Por isso cada adapter de CLI aceita `SINAPSE_<ID>_ARGS` para sobrescrever seus argumentos:
+quem tiver a ferramenta instalada corrige uma flag errada sem esperar release.
+
+**Isolamento de ferramentas**: só o Claude Code tem flag de desligar ferramentas verificada
+(`--tools ""`), e por isso é o único que roda dentro do diretório do projeto. Os demais
+adapters de CLI rodam em um diretório temporário vazio — as ferramentas de arquivo deles
+ficam ancoradas ali e não há nada para ler, já que o Sinapse injeta no prompt o que o modelo
+deve ver. Risco residual documentado: uma CLI que leia caminho absoluto fora do workspace
+sem aprovação não é barrada por isso. Ollama e as APIs diretas não têm superfície de
+ferramenta nenhuma.
+
+**Fallback encadeado** (`chain.ts`): `config.aiEngine.fallbackIds` lista motores tentados em
+ordem quando o primeiro falha — CLI ausente, key rejeitada, servidor fora, resposta vazia ou
+malformada, recusa do modelo. Todos significam "este motor não produziu nota utilizável". O
+prazo é da cadeia inteira, não de cada motor: com prazo por motor, três motores travados
+prenderiam um slot da fila por 3× o timeout configurado, violando "nenhuma chamada de IA sem
+prazo".
 
 **Contrato de saída**: o motor de IA retorna JSON estruturado (`{summary, sections, links}`),
 não markdown livre. O Sinapse renderiza o markdown final a partir de um template próprio —
@@ -266,9 +299,12 @@ var só no momento da chamada, nunca gravadas em disco pelo Sinapse.
 - **Relações entre projetos — IMPLEMENTADA** (depois da Fase 2, ver seção acima):
   heurísticas locais, store de relações, `sinapse relations scan/list/review`, nota de
   relações no vault.
-- **Fase 3 (expansão)**: adapters restantes (Gemini, Codex, Ollama, Copilot, fallback
-  multi-engine encadeado), outros `VaultBackend` (markdown puro, Notion, Logseq...),
-  suporte `launchd` no macOS, cross-compile do binário para macOS/Windows
+- **Fase 3, adapters — IMPLEMENTADA**: `invoke()` em Gemini, Codex, Ollama, Copilot e API
+  key direta, mais o fallback multi-engine encadeado. Ver "Grau de validação, por adapter"
+  acima — nem todos puderam ser exercitados nesta máquina, e isso está refletido no que
+  `detect()` reporta.
+- **Fase 3, restante**: outros `VaultBackend` (markdown puro, Notion, Logseq...), suporte
+  `launchd` no macOS, cross-compile do binário para macOS/Windows
   (`bun build --compile --target=...`) e distribuição dos releases.
 
 ## Identidade visual da CLI

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseAnalysisOutput } from "../src/adapters/claudeCode.js";
+import { parseAnalysisOutput } from "../src/adapters/analysisOutput.js";
 
 /** Rebuilds what `claude -p --output-format json` prints for a given answer. */
 function envelope(result: string): string {
@@ -58,5 +58,29 @@ describe("parseAnalysisOutput", () => {
   test("aceita payload sem envelope", () => {
     const out = parseAnalysisOutput('{"summary":"direto","sections":[]}');
     expect(out.summary).toBe("direto");
+  });
+
+  test("erro dentro do envelope vira a mensagem real, nao 'analise vazia'", () => {
+    // Resposta literal do `gemini -p "" -o json` sem GEMINI_API_KEY — note que
+    // ele sai com codigo 0, entao o erro so existe aqui dentro. Sem isso o
+    // usuario recebia "analise vazia" e nenhuma pista da causa.
+    const saidaReal = JSON.stringify({
+      session_id: "451d194c-f1b1-41ce-ba66-8c93a2dccd1b",
+      error: {
+        type: "Error",
+        message: "When using Gemini API, you must specify the GEMINI_API_KEY environment variable.",
+        code: 41,
+      },
+    });
+    expect(() => parseAnalysisOutput(saidaReal)).toThrow(/GEMINI_API_KEY/);
+  });
+
+  test("aceita o envelope 'response' de outras CLIs", () => {
+    // Cada CLI embrulha a resposta do modelo na propria chave: o Claude Code usa
+    // "result", a saida JSON do Gemini usa "response".
+    const out = parseAnalysisOutput(
+      JSON.stringify({ response: '{"summary":"de outra CLI","sections":[]}' }),
+    );
+    expect(out.summary).toBe("de outra CLI");
   });
 });

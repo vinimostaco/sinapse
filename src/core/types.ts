@@ -11,6 +11,12 @@ export interface SinapseConfig {
   };
   aiEngine: {
     adapterId: string;
+    /**
+     * Engines tried, in order, when the primary one fails — a missing CLI, a
+     * rejected key, a stopped server, an empty or malformed reply. Optional so
+     * configs written before chaining existed keep loading as a single engine.
+     */
+    fallbackIds?: string[];
   };
   reconcileStrategy: ReconcileStrategy;
   concurrency: number;

@@ -1,4 +1,4 @@
-import { getAdapter } from "../../adapters/registry.js";
+import { resolveEngineAdapter } from "../../adapters/registry.js";
 import { analyzeProject } from "../../core/analyzeProject.js";
 import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
 import { writeRelationsNote } from "../../core/relations/note.js";
@@ -21,7 +21,7 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
     return;
   }
 
-  const adapter = getAdapter(config.aiEngine.adapterId);
+  const adapter = resolveEngineAdapter(config.aiEngine);
   if (!adapter) {
     console.error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado no registro de adapters.`);
     process.exitCode = 1;
