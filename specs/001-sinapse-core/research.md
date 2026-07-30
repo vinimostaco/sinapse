@@ -149,6 +149,37 @@ e um padrao com barra era aplicado em qualquer profundidade em vez de ancorado.
 Renomear ou mover um diretorio de projeto gera um novo id (derivado do caminho),
 logo um novo `vaultSubpath`: a nota antiga fica orfa em vez de ser atualizada.
 
+## Relações entre projetos: heurística local primeiro, IA só na interpretação
+
+O caminho óbvio seria mandar dois projetos para o motor de IA e perguntar "esses se
+relacionam?". Descartado por três razões:
+
+- **Custo e escala.** Relação é um problema quadrático: N projetos são N² pares. Uma
+  chamada de IA por par torna a feature cara justamente para quem tem muitos projetos,
+  que é exatamente quem precisa dela.
+- **Privacidade.** Detectar relação exigiria enviar código de dois projetos ao mesmo
+  tempo, incluindo pares onde um deles é sensível. A heurística local não envia nada.
+- **Verificabilidade.** Uma relação alucinada é indistinguível de uma real quando a
+  justificativa também é gerada. A heurística sempre produz um ponteiro concreto —
+  arquivo, linha, trecho — que o usuário confere em segundos.
+
+A IA entra num único ponto, onde a heurística não alcança: interpretar o texto livre em
+que o usuário explica *por que* rejeitou uma candidata. Isso é classificação de linguagem
+natural, algo que regex não faz.
+
+Essa chamada é deliberadamente engaiolada: três rótulos fixos e um identificador curto,
+nunca um prompt aberto que altere código de heurística. E falha fechado — qualquer coisa
+fora do contrato vira `false-positive`, o rótulo sem efeito colateral. O motivo é que o
+rótulo `generic-identifier` tem alcance global: ele suprime um identificador para todos os
+pares de projetos, presentes e futuros. Uma resposta malformada com poder de silenciar
+detecção em todo o sistema seria um modo de falha silencioso e difícil de perceber — o
+usuário só notaria pela ausência de propostas que ele nem sabe que deveriam existir.
+Aplica-se aqui o mesmo invariante da Fase 2: saída de motor de IA é entrada não confiável.
+
+O par write/read (em vez de "identificador aparece nos dois") é o que dá direção à
+relação: quem escreve na tabela é o provedor, quem lê é o consumidor. Sem isso a nota
+diria só "esses dois projetos se tocam", sem dizer quem depende de quem.
+
 ## Referências consultadas
 
 - Ink — https://github.com/vadimdemedes/ink

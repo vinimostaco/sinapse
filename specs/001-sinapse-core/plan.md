@@ -135,6 +135,50 @@ da metáfora "sinapse".
 `VaultBackend` é definido como interface desde a Fase 1, mesmo com uma única implementação
 (Obsidian), para que a Fase 3 (outros backends) seja aditiva em vez de reescrita.
 
+## Relações entre projetos
+
+Detecção de que um projeto depende de outro. Fica em `core/relations/`, é **local e sem
+IA** na detecção, e nunca escreve uma relação no vault sem confirmação humana.
+
+**Duas heurísticas** produzem candidatas (`RelationCandidateInput`):
+- `package-dependency` — o `package.json` de A declara como dependência um pacote cujo
+  `name` é o de outro projeto habilitado. Sinal forte, praticamente sem falso positivo.
+- `shared-identifier` — um recurso nomeado (hoje: tabelas de banco) aparece escrito em um
+  projeto e lido em outro. `identifierPatterns.ts` é um registro plugável de regexes com
+  papel `write`/`read` (`CREATE TABLE`, `INSERT INTO`, `__tablename__`/`db_table`/
+  `tableName`, `@Entity(...)` para escrita; `FROM`, `.from(...)`, `.table(...)` para
+  leitura) — deliberadamente não é um parser de SQL/ORM. Prefere recall a precisão: um
+  falso positivo custa uma rejeição de um clique.
+
+Dois filtros de ruído: um identificador escrito por mais de 6 projetos distintos é tratado
+como genérico e descartado, e há uma stoplist (`select`, `values`, `table`,
+`information_schema`, ...) estendível em runtime.
+
+**Estado**: `~/.sinapse/state/relations.json` (id estável derivado de kind + par de
+projetos + identificador, então rescans não duplicam nem perdem decisões já tomadas) e
+`~/.sinapse/state/relations-stoplist.json`. Cada relação carrega `status`
+(`proposed`/`confirmed`/`rejected`), a evidência que a originou (até 3 ocorrências por
+lado, com arquivo/linha/trecho) e o motivo, quando rejeitada.
+
+**Revisão** (`sinapse relations review`, Ink): mostra a evidência e o usuário confirma ou
+rejeita com um motivo em texto livre. O motivo é classificado pelo motor de IA em
+exatamente **três rótulos fixos** — `false-positive`, `generic-identifier`,
+`real-relation-different`. Só `generic-identifier` tem efeito global: adiciona o
+identificador à stoplist customizada, suprimindo-o para todos os pares de projetos.
+`real-relation-different` cria uma nova candidata corrigida, ligada à original por
+`correctedFromId`.
+
+Essa é a única chamada de IA da feature, e ela **falha fechado**: qualquer resposta fora
+do contrato (rótulo desconhecido, JSON inválido, erro de chamada, timeout) é tratada como
+`false-positive`. Uma resposta corrompida nunca consegue suprimir um identificador
+globalmente nem confirmar uma relação. O prompt recebe só os metadados da candidata e os
+trechos de evidência já coletados — nunca o código dos projetos.
+
+**Saída no vault**: `Sinapse/Relations/_index.md`, com o corpo recomputado inteiro a cada
+escrita (mesmo padrão do hub de projeto — nunca append, então uma confirmação de ontem não
+se perde). Só relações `confirmed` viram `[[wikilink]]`; as rejeitadas ficam listadas como
+descartadas, para o usuário não reavaliar a mesma coisa toda vez.
+
 ## Detecção de mudança vs. contexto da IA
 
 São dois mecanismos distintos e **não devem compartilhar implementação**:
@@ -198,6 +242,8 @@ conteúdo — ver `research.md`, "Rodada de revisao pos-Fase 2".
     projects.json           # projetos habilitados: {id, path, name, enabledAt,
                              #   vaultSubpath, lastFullScan}
     queue.json               # fila persistida (pendente/em andamento)
+    relations.json           # relações entre projetos + status + evidência
+    relations-stoplist.json  # identificadores suprimidos globalmente
     <project-id>/index.json  # cache de performance: path->hash, note->hash, last scan
   adapters/detection-cache.json   # resultados de detecção de motor, reprobados
                                    # periodicamente
@@ -217,6 +263,9 @@ var só no momento da chamada, nunca gravadas em disco pelo Sinapse.
   CLI, watcher + fila, máquina de estados de reconciliação completa + `sinapse review`,
   dashboard ao vivo via stream de eventos, unidade `systemd --user` (confirmada disponível
   no ambiente atual) com fallback manual para quem não tem systemd.
+- **Relações entre projetos — IMPLEMENTADA** (depois da Fase 2, ver seção acima):
+  heurísticas locais, store de relações, `sinapse relations scan/list/review`, nota de
+  relações no vault.
 - **Fase 3 (expansão)**: adapters restantes (Gemini, Codex, Ollama, Copilot, fallback
   multi-engine encadeado), outros `VaultBackend` (markdown puro, Notion, Logseq...),
   suporte `launchd` no macOS, cross-compile do binário para macOS/Windows

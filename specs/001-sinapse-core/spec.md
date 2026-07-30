@@ -24,6 +24,10 @@ esse entendimento a cada interação.
   manualmente.
 - **Gerenciar projetos depois**: o usuário adiciona um projeto novo à lista, remove um que
   não quer mais rastrear, ou troca o motor de IA usado.
+- **Descobrir relações entre projetos**: o usuário tem vários projetos que conversam entre
+  si (um consome o pacote do outro, dois escrevem na mesma tabela). O Sinapse propõe essas
+  ligações a partir de sinais no próprio código e o usuário confirma ou rejeita cada uma —
+  o que vira uma nota de relações no vault, ligando os projetos no grafo do Obsidian.
 
 ## Fluxos de usuário
 
@@ -49,6 +53,17 @@ esse entendimento a cada interação.
   "atualização proposta" inline; `sinapse review` lista todos os conflitos pendentes em
   todos os projetos.
 
+### Relações entre projetos
+1. `sinapse relations scan` procura, entre os projetos já habilitados e consentidos,
+   sinais de que um depende do outro. Nenhuma relação é escrita no vault por conta
+   própria — todas nascem como candidatas.
+2. `sinapse relations review` mostra cada candidata com a evidência que a gerou (arquivo,
+   linha, trecho) e o usuário confirma ou rejeita.
+3. Ao rejeitar, o usuário explica o motivo em texto livre. Essa explicação alimenta o
+   sistema: uma rejeição do tipo "esse identificador é genérico demais" faz o identificador
+   parar de gerar candidatas para qualquer par de projetos daí em diante.
+4. Só as relações confirmadas viram `[[wikilink]]` na nota de relações do vault.
+
 ## Requisitos funcionais (v1)
 
 1. O sistema deve detectar projetos na máquina do usuário por marcadores de projeto
@@ -70,6 +85,9 @@ esse entendimento a cada interação.
    consultar status.
 9. O sistema deve oferecer uma interface de revisão para o usuário decidir sobre notas em
    conflito.
+10. O sistema deve propor relações entre projetos habilitados a partir de sinais no
+    próprio código, sempre acompanhadas da evidência que as originou, e só registrá-las no
+    vault depois de confirmação humana explícita.
 
 ## Não-objetivos (v1)
 
