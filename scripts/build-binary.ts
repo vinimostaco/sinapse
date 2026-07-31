@@ -25,6 +25,9 @@ const stubReactDevtools: BunPlugin = {
 };
 
 const outfile = process.argv[2] ?? "./dist/sinapse";
+// Bun's --target for --compile, e.g. "bun-darwin-arm64" or "bun-windows-x64".
+// Omitted compiles for the host, same as before this flag existed.
+const target = process.argv[3];
 
 const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sinapse-build-"));
 try {
@@ -46,7 +49,9 @@ try {
   // `--compile` flag is the path that actually produces one, so bundle above
   // (to apply the plugin) and then compile the already-bundled entry here.
   await fs.mkdir(path.dirname(outfile), { recursive: true });
-  const compile = Bun.spawn(["bun", "build", path.join(tmpDir, "bundle.js"), "--compile", "--outfile", outfile], {
+  const compileArgs = ["bun", "build", path.join(tmpDir, "bundle.js"), "--compile", "--outfile", outfile];
+  if (target) compileArgs.push(`--target=${target}`);
+  const compile = Bun.spawn(compileArgs, {
     stdout: "inherit",
     stderr: "inherit",
   });

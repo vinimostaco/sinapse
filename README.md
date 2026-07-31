@@ -9,7 +9,8 @@ codebase, atualizado conforme o código muda.
 ```bash
 bun install
 bun run dev          # roda o onboarding direto do TypeScript
-bun run build        # gera o binario autocontido em ./dist/sinapse
+bun run build        # gera o binario autocontido em ./dist/sinapse (para o host atual)
+bun run build:all    # cross-compile para linux-x64, darwin-x64/arm64 e windows-x64
 bun run typecheck    # checagem de tipos (tsc --noEmit)
 
 ./dist/sinapse                 # onboarding interativo
@@ -20,7 +21,7 @@ bun run typecheck    # checagem de tipos (tsc --noEmit)
 ./dist/sinapse daemon start    # roda em background observando os projetos
 ./dist/sinapse daemon status   # estado, fila e projetos observados
 ./dist/sinapse daemon stop
-./dist/sinapse daemon install  # unit systemd --user (opcional)
+./dist/sinapse daemon install  # servico do SO (systemd --user no Linux, launchd no macOS; opcional)
 ```
 
 O build produz um executável único que não exige Node instalado na máquina.
@@ -34,3 +35,5 @@ Veja:
 - [`specs/001-sinapse-core/plan.md`](specs/001-sinapse-core/plan.md) — arquitetura técnica.
 - [`specs/001-sinapse-core/research.md`](specs/001-sinapse-core/research.md) — decisões e
   alternativas descartadas.
+- [`specs/002-fase-3-restante/spec.md`](specs/002-fase-3-restante/spec.md) — backend
+  Logseq, `launchd` no macOS e distribuição multiplataforma.

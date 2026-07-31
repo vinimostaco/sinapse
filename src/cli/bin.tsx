@@ -52,7 +52,7 @@ function printHelp(): void {
   sinapse daemon pause       Suspende o processamento da fila
   sinapse daemon resume      Retoma o processamento
   sinapse daemon logs [n]    Mostra as ultimas n linhas do log (padrao 50)
-  sinapse daemon install     Instala unit systemd --user para iniciar na sessao
+  sinapse daemon install     Instala servico do SO (systemd --user / launchd) para iniciar na sessao
   sinapse daemon run         Roda o daemon em primeiro plano (uso interno)
 
   sinapse help               Mostra esta mensagem`);
