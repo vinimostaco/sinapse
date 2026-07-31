@@ -5,8 +5,7 @@ import { analyzeProject } from "../core/analyzeProject.js";
 import { ensureSinapseHome, loadConfig, loadProjects, saveProjects } from "../core/config.js";
 import { DAEMON_PID_PATH, DAEMON_SOCKET_PATH } from "../core/paths.js";
 import { DAEMON_DEFAULTS, type ProjectRecord } from "../core/types.js";
-import { listConflicts } from "../vault/review.js";
-import { ObsidianVaultBackend } from "../vault/obsidian.js";
+import { createVaultBackend, describeVault } from "../vault/factory.js";
 import { log } from "./log.js";
 import {
   createLineReader,
@@ -47,7 +46,7 @@ export async function runDaemon(): Promise<void> {
   const projects = await loadProjects();
   if (projects.length === 0) throw new Error("Nenhum projeto habilitado.");
 
-  const vault = new ObsidianVaultBackend(config.vault.path);
+  const vault = createVaultBackend(config);
   await vault.init();
 
   const runtimes = new Map<string, ProjectRuntime>(
@@ -151,12 +150,12 @@ export async function runDaemon(): Promise<void> {
 
   const buildStatus = async (): Promise<DaemonStatus> => {
     const snapshot = queue.snapshot();
-    const conflicts = await listConflicts(config.vault.path).catch(() => []);
+    const conflicts = await vault.listConflicts().catch(() => []);
     return {
       pid: process.pid,
       startedAt,
       paused: snapshot.paused,
-      vaultPath: config.vault.path,
+      vaultPath: describeVault(config),
       aiEngineId: adapter.id,
       projects: [...runtimes.values()].map((r) => ({
         id: r.record.id,

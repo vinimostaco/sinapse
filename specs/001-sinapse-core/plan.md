@@ -168,6 +168,49 @@ da metáfora "sinapse".
 `VaultBackend` é definido como interface desde a Fase 1, mesmo com uma única implementação
 (Obsidian), para que a Fase 3 (outros backends) seja aditiva em vez de reescrita.
 
+## Backend do Notion
+
+Segundo `VaultBackend`, escolhido no onboarding (`config.vault.backend`). Um backend por
+instalação: dois donos para a mesma nota gerariam um conflito que o Sinapse não tem como
+resolver, e coordenar escritores concorrentes é não-objetivo declarado.
+
+**Layout**: um banco de dados `Sinapse` sob uma página que o usuário indica, uma linha por
+nota. O frontmatter vira propriedades do banco (`Caminho`, `Status`, `Hash da fonte`,
+`Hash da nota`, `Gerado em`, `Gerado por`, `Arquivos`) — uma página fora de um banco não tem
+onde pendurar metadado, e o estado de reconciliação precisa morar junto da nota, já que o
+cache local é descartável (princípio 1). `Caminho` é a chave estável, não o título.
+
+**Regiões viram toggles**, porque o Notion não tem comentário HTML: `Gerado pelo Sinapse`
+(única região reescrita) e `Atualizacao proposta pelo Sinapse (revisar)`, inserida só em
+conflito e aberta por um callout explicando o que aconteceu. Tudo fora desses dois blocos é
+do usuário e nunca é tocado.
+
+**Detecção de edição não usa hash de markdown.** Renderizar blocos de volta para markdown
+não é o inverso de interpretar markdown em blocos, então um hash do markdown mudaria a cada
+varredura e prenderia toda nota em conflito falso permanente — a nota nunca mais seria
+atualizada. Em vez disso os dois lados da comparação saem da representação em blocos da
+própria API (`canonicalize()`: tipo do bloco + texto, ignorando id, timestamp e autoria),
+cruzada com `last_edited_by`, que o Obsidian não tem equivalente. Vale qualquer um dos dois
+sinais: `canonicalize` pega texto alterado ou bloco removido, `last_edited_by` pega quem
+mexeu e desfez, ou reformatou sem mudar o texto.
+
+**Autenticação**: token de integração interna lido de `NOTION_TOKEN` no momento da chamada,
+nunca gravado — mesma regra das API keys de motor de IA. A página-raiz precisa ser
+explicitamente compartilhada com a integração; o onboarding cria o banco na hora justamente
+para que um token errado ou uma página não compartilhada apareçam ali, e não na primeira
+varredura não supervisionada.
+
+**Limites da API respeitados no cliente**: ritmo de ~3 requisições/segundo com retry em 429
+e 5xx, paginação em toda listagem (o Notion corta em 100, o que truncaria silenciosamente
+uma nota longa ou um projeto com muitos módulos), e no máximo 2000 caracteres por item de
+`rich_text` — um parágrafo maior é fatiado, porque um item acima do limite faz o Notion
+rejeitar a requisição inteira e perder a nota toda.
+
+A revisão de conflito passou a fazer parte da interface `VaultBackend` (`listConflicts`,
+`acceptProposed`, `rejectProposed`). Antes o `sinapse review` percorria o diretório do vault
+por conta própria, o que devolve silenciosamente nada para qualquer backend que não seja uma
+pasta de arquivos.
+
 ## Relações entre projetos
 
 Detecção de que um projeto depende de outro. Fica em `core/relations/`, é **local e sem
@@ -266,7 +309,7 @@ conteúdo — ver `research.md`, "Rodada de revisao pos-Fase 2".
 
 ```
 ~/.sinapse/
-  config.json              # motor de IA, caminho do vault, raízes de scan,
+  config.json              # motor de IA, backend e destino do vault, raízes de scan,
                             # ignore patterns, reconcileStrategy, concorrência
   daemon.pid
   daemon.sock
@@ -303,7 +346,8 @@ var só no momento da chamada, nunca gravadas em disco pelo Sinapse.
   key direta, mais o fallback multi-engine encadeado. Ver "Grau de validação, por adapter"
   acima — nem todos puderam ser exercitados nesta máquina, e isso está refletido no que
   `detect()` reporta.
-- **Fase 3, restante**: outros `VaultBackend` (markdown puro, Notion, Logseq...), suporte
+- **Fase 3, backend do Notion — IMPLEMENTADA** (ver seção acima).
+- **Fase 3, restante**: outros `VaultBackend` (markdown puro, Logseq...), suporte
   `launchd` no macOS, cross-compile do binário para macOS/Windows
   (`bun build --compile --target=...`) e distribuição dos releases.
 

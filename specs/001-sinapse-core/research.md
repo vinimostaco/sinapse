@@ -228,6 +228,53 @@ string ela vaza em log de proxy), e uma recusa do classificador chega como HTTP
 200 com `content` vazio — ler `content[0]` às cegas transformaria isso num erro de
 parsing enganoso.
 
+## Backend do Notion: por que a reconciliação teve que mudar de mecanismo
+
+A máquina de estados da Fase 2 se apoia num hash do texto exato da região gerada.
+Isso funciona no Obsidian porque o arquivo volta byte a byte igual. No Notion não
+volta: a API é baseada em blocos, e markdown -> blocos -> markdown não é a função
+identidade. Espaçamento, agrupamento de parágrafo e formatação inline se
+normalizam na volta.
+
+Aplicar o hash de markdown assim mesmo daria um conflito falso em toda varredura,
+e nota em conflito não é atualizada — ou seja, o backend nasceria com todas as
+notas congeladas. É a mesma classe do bug de fingerprint da Fase 2: um mecanismo
+que parece funcionar e deixa o produto silenciosamente inoperante.
+
+A saída foi trocar o que é comparado, não o que é feito com a comparação. Os dois
+lados agora saem da representação em blocos da própria API — `canonicalize()` lê
+tipo do bloco e texto, ignorando id, timestamp e autoria, que são do servidor. O
+que o Sinapse escreveu e o que a API devolve canonicalizam igual, e isso é
+testado explicitamente.
+
+Em cima disso entrou um sinal que o Obsidian simplesmente não tem: `last_edited_by`
+por bloco. Como o Sinapse escreve autenticado como integração, dá para saber se um
+humano tocou nos blocos gerados. Os dois sinais pegam coisas diferentes —
+`canonicalize` pega texto alterado ou bloco removido, autoria pega quem mexeu e
+desfez, ou reformatou sem mudar o texto — e qualquer um deles basta para propor
+em vez de sobrescrever. Fail closed continua valendo: hash ausente também conta
+como "não dá para provar que é nosso".
+
+### Wikilink não vira link
+
+O grafo do Obsidian é a materialização mais direta da metáfora do produto, e a
+tentação era converter `[[wikilink]]` em menção de página do Notion. Não dá sem
+quebrar a estabilidade: criar a menção exige saber o id da página destino no
+momento da escrita, então a forma canônica passaria a depender de quais páginas já
+existem — a mesma nota canonicalizaria diferente conforme a ordem do scan. O
+wikilink vira texto em `code`, visível e estável. Perde-se o grafo nativo; ganha-se
+uma nota que continua sendo atualizável.
+
+### A revisão de conflito não era do backend, e devia ser
+
+`sinapse review` percorria o diretório do vault por conta própria. Com um segundo
+backend isso não é uma limitação, é uma tela vazia: nenhum conflito aparece, e
+nada indica que a busca foi feita no lugar errado. `listConflicts`,
+`acceptProposed` e `rejectProposed` passaram para a interface `VaultBackend`.
+
+Lição repetida da Fase 2 em outro lugar: uma interface só está sendo respeitada se
+não houver caminho paralelo que a contorne.
+
 ## Relações entre projetos: heurística local primeiro, IA só na interpretação
 
 O caminho óbvio seria mandar dois projetos para o motor de IA e perguntar "esses se

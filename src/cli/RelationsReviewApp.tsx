@@ -11,12 +11,12 @@ import { interpretRejection, type RejectionInterpretation } from "../core/relati
 import { relationsNoteRelPath, writeRelationsNote } from "../core/relations/note.js";
 import { loadRelations, saveRelations } from "../core/relations/store.js";
 import type { ProjectRelation } from "../core/relations/types.js";
-import type { ReconcileStrategy, ProjectRecord } from "../core/types.js";
+import type { ReconcileStrategy, ProjectRecord, SinapseConfig } from "../core/types.js";
 import type { AiEngineAdapter } from "../adapters/types.js";
-import { ObsidianVaultBackend } from "../vault/obsidian.js";
+import { createVaultBackend } from "../vault/factory.js";
 
 interface Props {
-  vaultPath: string;
+  config: SinapseConfig;
   reconcileStrategy: ReconcileStrategy;
   adapter: AiEngineAdapter;
 }
@@ -55,9 +55,9 @@ function relationLabel(kind: ProjectRelation["kind"]): string {
   return "manual";
 }
 
-export function RelationsReviewApp({ vaultPath, reconcileStrategy, adapter }: Props): React.ReactElement {
+export function RelationsReviewApp({ config, reconcileStrategy, adapter }: Props): React.ReactElement {
   const { exit } = useApp();
-  const [vault] = useState(() => new ObsidianVaultBackend(vaultPath));
+  const [vault] = useState(() => createVaultBackend(config));
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [relations, setRelations] = useState<ProjectRelation[]>([]);
   const [queue, setQueue] = useState<string[]>([]);

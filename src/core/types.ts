@@ -6,8 +6,22 @@ export interface SinapseConfig {
   scanMode: ScanMode;
   scanRoots: string[];
   vault: {
+    /** Filesystem path — used by the Obsidian backend only. */
     path: string;
     created: boolean;
+    /**
+     * Optional so configs written before Notion existed keep loading as
+     * Obsidian. One backend per install: two backends would mean two owners for
+     * the same note, and coordinating concurrent writers is an explicit
+     * non-objective (spec.md).
+     */
+    backend?: "obsidian" | "notion";
+    notion?: {
+      /** Page the Sinapse database lives under; must be shared with the integration. */
+      parentPageId: string;
+      /** Cached pointer — rediscovered by search when missing or stale. */
+      databaseId?: string;
+    };
   };
   aiEngine: {
     adapterId: string;

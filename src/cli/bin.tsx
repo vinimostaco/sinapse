@@ -106,7 +106,7 @@ async function handleRelations(sub: string | undefined, _rest: string[]): Promis
       if (requireTTY("A revisao de relacoes")) {
         render(
           <RelationsReviewApp
-            vaultPath={config.vault.path}
+            config={config}
             reconcileStrategy={config.reconcileStrategy}
             adapter={adapter}
           />,
@@ -185,7 +185,7 @@ async function main(): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      if (requireTTY("A revisao interativa")) render(<ReviewApp vaultPath={config.vault.path} />);
+      if (requireTTY("A revisao interativa")) render(<ReviewApp config={config} />);
       return;
     }
 

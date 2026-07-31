@@ -3,7 +3,7 @@ import { analyzeProject } from "../../core/analyzeProject.js";
 import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
 import { writeRelationsNote } from "../../core/relations/note.js";
 import { scanRelations } from "../../core/relations/scan.js";
-import { ObsidianVaultBackend } from "../../vault/obsidian.js";
+import { createVaultBackend } from "../../vault/factory.js";
 
 /**
  * One-shot scan, incremental by default.
@@ -35,7 +35,7 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
     return;
   }
 
-  const vault = new ObsidianVaultBackend(config.vault.path);
+  const vault = createVaultBackend(config);
   await vault.init();
 
   for (const project of projects) {

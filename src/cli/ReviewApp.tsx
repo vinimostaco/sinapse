@@ -4,10 +4,12 @@ import { Header } from "./components/Header.js";
 import { Panel } from "./components/Panel.js";
 import { HelpBar } from "./components/HelpBar.js";
 import { ACCENT } from "./theme.js";
-import { acceptProposed, listConflicts, rejectProposed, type ConflictNote } from "../vault/review.js";
+import { createVaultBackend } from "../vault/factory.js";
+import type { ConflictNote } from "../vault/types.js";
+import type { SinapseConfig } from "../core/types.js";
 
 interface Props {
-  vaultPath: string;
+  config: SinapseConfig;
 }
 
 type Phase =
@@ -30,18 +32,19 @@ const REVIEW_KEYS = [
   { key: "q", label: "sair" },
 ];
 
-export function ReviewApp({ vaultPath }: Props): React.ReactElement {
+export function ReviewApp({ config }: Props): React.ReactElement {
+  const [vault] = useState(() => createVaultBackend(config));
   const { exit } = useApp();
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [tally, setTally] = useState({ accepted: 0, rejected: 0, skipped: 0 });
 
   useEffect(() => {
-    listConflicts(vaultPath)
+    vault.init().then(() => vault.listConflicts())
       .then((conflicts) =>
         setPhase(conflicts.length === 0 ? { kind: "empty" } : { kind: "reviewing", conflicts, index: 0, busy: false }),
       )
       .catch((err) => setPhase({ kind: "error", message: (err as Error).message }));
-  }, [vaultPath]);
+  }, [vault]);
 
   useEffect(() => {
     if (phase.kind === "empty" || phase.kind === "done" || phase.kind === "error") exit();
@@ -60,12 +63,12 @@ export function ReviewApp({ vaultPath }: Props): React.ReactElement {
 
     if (input === "a") {
       setPhase({ ...phase, busy: true });
-      acceptProposed(vaultPath, current.relPath)
+      vault.acceptProposed(current.relPath)
         .then(() => advance("accepted"))
         .catch((err) => setPhase({ kind: "error", message: (err as Error).message }));
     } else if (input === "r") {
       setPhase({ ...phase, busy: true });
-      rejectProposed(vaultPath, current.relPath)
+      vault.rejectProposed(current.relPath)
         .then(() => advance("rejected"))
         .catch((err) => setPhase({ kind: "error", message: (err as Error).message }));
     } else if (input === "s" || key.rightArrow) {

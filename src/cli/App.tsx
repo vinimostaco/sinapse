@@ -8,6 +8,7 @@ import { Panel } from "./components/Panel.js";
 import { HelpBar } from "./components/HelpBar.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
+import { RequiredTextInput } from "./components/RequiredTextInput.js";
 import { SynapseAnimation } from "./components/SynapseAnimation.js";
 import { discoverProjects } from "../core/scanner.js";
 import { DEFAULT_VAULT_PATH, expandUserPath } from "../core/paths.js";
@@ -15,6 +16,8 @@ import { ensureSinapseHome, saveConfig, saveProjects } from "../core/config.js";
 import { projectIdFor } from "../core/projectId.js";
 import { detectAllAdapters, type DetectedAdapter } from "../adapters/registry.js";
 import { ObsidianVaultBackend } from "../vault/obsidian.js";
+import { NotionVaultBackend } from "../vault/notion/backend.js";
+import { notionPageIdFrom } from "../vault/notion/pageId.js";
 import type { DiscoveredProject, ProjectRecord, ScanMode, SinapseConfig } from "../core/types.js";
 
 type Step =
@@ -22,6 +25,8 @@ type Step =
   | { kind: "roots"; mode: ScanMode }
   | { kind: "discovering"; mode: ScanMode; root: string }
   | { kind: "projects"; mode: ScanMode; root: string; discovered: DiscoveredProject[] }
+  | { kind: "backendChoice"; ctx: Ctx }
+  | { kind: "notionPage"; ctx: Ctx }
   | { kind: "vaultChoice"; ctx: Ctx }
   | { kind: "vaultPath"; ctx: Ctx; label: string }
   | { kind: "detectingEngines"; ctx: Ctx }
@@ -38,6 +43,9 @@ interface Ctx {
   vaultPath: string;
   /** false when the user pointed at a vault they already have. */
   vaultIsNew: boolean;
+  backend: "obsidian" | "notion";
+  /** Notion page the Sinapse database is created under; empty for Obsidian. */
+  notionParentPageId: string;
   aiEngineId: string;
   /** Paths of projects the user explicitly agreed to send to the AI engine. */
   consentedPaths: Set<string>;
@@ -49,6 +57,8 @@ const STEP_ORDER: Step["kind"][] = [
   "roots",
   "discovering",
   "projects",
+  "backendChoice",
+  "notionPage",
   "vaultChoice",
   "vaultPath",
   "detectingEngines",
@@ -57,7 +67,7 @@ const STEP_ORDER: Step["kind"][] = [
   "saving",
   "done",
 ];
-const TOTAL_STEPS = 8; // vaultPath and discovering/detectingEngines/saving are loading/optional sub-steps
+const TOTAL_STEPS = 9; // notionPage/vaultPath and the loading steps are optional sub-steps
 
 function progressLabel(kind: Step["kind"]): string | null {
   const idx = STEP_ORDER.indexOf(kind);
@@ -101,7 +111,15 @@ export function App(): React.ReactElement {
 async function saveOnboarding(ctx: Ctx): Promise<void> {
   await ensureSinapseHome();
 
-  if (ctx.vaultIsNew) {
+  let notion: SinapseConfig["vault"]["notion"];
+
+  if (ctx.backend === "notion") {
+    // Creating the database here surfaces a bad token or an unshared page while
+    // the wizard is still open, instead of on the first unattended scan.
+    const backend = new NotionVaultBackend({ parentPageId: ctx.notionParentPageId });
+    await backend.init();
+    notion = { parentPageId: ctx.notionParentPageId };
+  } else if (ctx.vaultIsNew) {
     // The wizard promised to create the vault — do it here rather than
     // deferring to the first scan, so the user can open it in Obsidian
     // immediately after onboarding.
@@ -117,7 +135,7 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
     schemaVersion: 1,
     scanMode: ctx.mode,
     scanRoots: [ctx.root],
-    vault: { path: ctx.vaultPath, created: ctx.vaultIsNew },
+    vault: { path: ctx.vaultPath, created: ctx.vaultIsNew, backend: ctx.backend, notion },
     aiEngine: { adapterId: ctx.aiEngineId },
     reconcileStrategy: "propose",
     concurrency: 1,
@@ -231,6 +249,8 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           selected: withRemote,
           vaultPath: DEFAULT_VAULT_PATH,
           vaultIsNew: true,
+          backend: "obsidian",
+          notionParentPageId: "",
           aiEngineId: "",
           consentedPaths: new Set(),
         };
@@ -247,13 +267,15 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
             items={withRemote.map((p) => ({ label: p.name, value: p, hint: p.path }))}
             onSubmit={(selected) =>
               setStep({
-                kind: "vaultChoice",
+                kind: "backendChoice",
                 ctx: {
                   mode: step.mode,
                   root: step.root,
                   selected,
                   vaultPath: DEFAULT_VAULT_PATH,
                   vaultIsNew: true,
+                  backend: "obsidian",
+                  notionParentPageId: "",
                   aiEngineId: "",
                   consentedPaths: new Set(),
                 },
@@ -263,6 +285,59 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         </Panel>
       );
     }
+
+    case "backendChoice":
+      return (
+        <Panel title="Onde as notas devem ficar">
+          <SelectInput
+            items={[
+              { label: "Obsidian — pasta de arquivos .md na sua maquina", value: "obsidian" as const },
+              { label: "Notion — banco de dados numa pagina do seu workspace", value: "notion" as const },
+            ]}
+            onSelect={(item) =>
+              setStep(
+                item.value === "notion"
+                  ? { kind: "notionPage", ctx: { ...step.ctx, backend: "notion" } }
+                  : { kind: "vaultChoice", ctx: { ...step.ctx, backend: "obsidian" } },
+              )
+            }
+          />
+        </Panel>
+      );
+
+    case "notionPage":
+      return (
+        <Box flexDirection="column">
+          <Panel title="Pagina-raiz no Notion">
+            <Text>Cole o ID (ou a URL) da pagina onde o banco "Sinapse" sera criado.</Text>
+            <Box marginTop={1} flexDirection="column">
+              <Text dimColor>1. Crie uma integracao interna em notion.so/my-integrations</Text>
+              <Text dimColor>2. Exporte o token como NOTION_TOKEN</Text>
+              <Text dimColor>3. Na pagina, use "..." {String.fromCharCode(8250)} Conexoes e adicione a integracao</Text>
+            </Box>
+            <Box marginTop={1}>
+              <RequiredTextInput
+                prompt="ID ou URL da pagina:"
+                onSubmit={(value) => {
+                  // A paste that isn't a Notion link would otherwise throw out
+                  // of render and take the whole wizard down.
+                  try {
+                    setStep({
+                      kind: "detectingEngines",
+                      ctx: { ...step.ctx, notionParentPageId: notionPageIdFrom(value) },
+                    });
+                  } catch (err) {
+                    setStep({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+                  }
+                }}
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={TEXT_KEYS} />
+          </Box>
+        </Box>
+      );
 
     case "vaultChoice":
       return renderVaultChoice(step.ctx, setStep);

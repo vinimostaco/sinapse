@@ -2,7 +2,7 @@ import { loadConfig, loadProjects } from "../../core/config.js";
 import { scanRelations } from "../../core/relations/scan.js";
 import { writeRelationsNote } from "../../core/relations/note.js";
 import { loadRelations } from "../../core/relations/store.js";
-import { ObsidianVaultBackend } from "../../vault/obsidian.js";
+import { createVaultBackend } from "../../vault/factory.js";
 
 async function requireConfig() {
   const config = await loadConfig();
@@ -24,7 +24,7 @@ export async function relationsScan(): Promise<void> {
     return;
   }
 
-  const vault = new ObsidianVaultBackend(config.vault.path);
+  const vault = createVaultBackend(config);
   await vault.init();
 
   const { outcome, relations } = await scanRelations(projects);
