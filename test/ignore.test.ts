@@ -167,4 +167,39 @@ describe("descoberta de projetos", () => {
 
     expect(found.some((p) => p.name === "meu-repo" && p.remoteUrl)).toBe(true);
   });
+
+  test("worktree vinculado nao vira projeto separado nem e descido", async () => {
+    // Uma linked worktree tem ".git" como ARQUIVO (nao pasta) com
+    // "gitdir: <caminho>" apontando pro checkout principal — mesmo codigo do
+    // projeto ja descoberto, nao um projeto a mais. Confirma que nem ela nem
+    // um marcador aninhado dentro dela aparecem no resultado.
+    const { discoverProjects } = await import("../src/core/scanner.js");
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+
+    const root = await tmpDir("worktree-root");
+    const main = nodePath.join(root, "principal");
+    await fsp.mkdir(nodePath.join(main, ".git"), { recursive: true });
+    await fsp.writeFile(
+      nodePath.join(main, ".git", "config"),
+      '[remote "origin"]\n\turl = git@github.com:user/principal.git\n',
+    );
+    await fsp.writeFile(nodePath.join(main, "package.json"), '{"name":"principal"}');
+
+    const worktree = nodePath.join(root, "worktree-linked");
+    await fsp.mkdir(worktree, { recursive: true });
+    await fsp.writeFile(nodePath.join(worktree, ".git"), `gitdir: ${main}/.git/worktrees/linked\n`);
+    // Marcador aninhado dentro da worktree nao deve ser alcancado.
+    await fsp.mkdir(nodePath.join(worktree, "pacote-aninhado"));
+    await fsp.writeFile(
+      nodePath.join(worktree, "pacote-aninhado", "package.json"),
+      '{"name":"nao-deveria-aparecer"}',
+    );
+
+    const found = await discoverProjects([root]);
+
+    expect(found.some((p) => p.name === "principal")).toBe(true);
+    expect(found.some((p) => p.name === "nao-deveria-aparecer")).toBe(false);
+    expect(found.length).toBe(1);
+  });
 });

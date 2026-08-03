@@ -55,6 +55,21 @@ function repoNameFromRemoteUrl(url: string): string | null {
   return segment || null;
 }
 
+/**
+ * A linked git worktree's ".git" is a *file* (not a directory) whose content
+ * is a single "gitdir: /path/to/main/.git/worktrees/<name>" line — the real
+ * marker lives in the main checkout. Reading it here, not shelling out to
+ * `git`, for the same per-candidate-directory cost reason as readGitRemoteUrl.
+ */
+async function isLinkedWorktreeGitFile(gitFilePath: string): Promise<boolean> {
+  try {
+    const raw = await fs.readFile(gitFilePath, "utf8");
+    return raw.trimStart().startsWith("gitdir:");
+  } catch {
+    return false;
+  }
+}
+
 export async function readPackageJsonSafe(dir: string): Promise<Record<string, unknown> | null> {
   try {
     const raw = await fs.readFile(path.join(dir, "package.json"), "utf8");
@@ -94,6 +109,15 @@ export async function discoverProjects(
     if (depth > maxDepth) return;
     const entries = await readDirSafe(dir);
     if (entries.length === 0) return;
+
+    // A linked worktree is the same code as its main checkout, not a project
+    // of its own — skip it wholesale (don't register it, don't descend into
+    // it) so a machine with several worktrees of one repo never yields
+    // duplicate project entries for what is actually one codebase.
+    const gitEntry = entries.find((e) => e.name === ".git");
+    if (gitEntry?.isFile() && (await isLinkedWorktreeGitFile(path.join(dir, ".git")))) {
+      return;
+    }
 
     const names = new Set(entries.map((e) => e.name));
     const matchedMarkers = PROJECT_MARKERS.filter((m) => matchesPattern(names, m.pattern)).map(
