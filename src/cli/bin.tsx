@@ -22,6 +22,9 @@ import {
   projectsList,
   projectsRemove,
   projectsRevoke,
+  projectsRulesAdd,
+  projectsRulesList,
+  projectsRulesRemove,
 } from "./commands/projects.js";
 import { relationsList, relationsScan } from "./commands/relations.js";
 import { resolveEngineAdapter } from "../adapters/registry.js";
@@ -40,6 +43,9 @@ function printHelp(): void {
   sinapse projects remove <nome>    Remove um projeto (as notas no vault ficam)
   sinapse projects consent [nome]   Autoriza envio do codigo a IA (todos, se omitido)
   sinapse projects revoke <nome>    Revoga o consentimento de um projeto
+  sinapse projects rules list <nome>          Lista as regras principais do projeto
+  sinapse projects rules add <nome> <regra>   Adiciona uma regra principal
+  sinapse projects rules remove <nome> <n>    Remove a regra de indice n (ver 'rules list')
 
   sinapse relations scan     Detecta candidatas de relacao entre projetos (heuristica local)
   sinapse relations review   Revisa candidatas pendentes (aceitar/rejeitar com motivo)
@@ -77,8 +83,29 @@ async function handleProjects(sub: string | undefined, rest: string[]): Promise<
       return projectsConsent(rest[0]);
     case "revoke":
       return projectsRevoke(rest[0]);
+    case "rules":
+      return handleProjectsRules(rest[0], rest[1], rest[2]);
     default:
       console.error(`Subcomando desconhecido: sinapse projects ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+async function handleProjectsRules(
+  action: string | undefined,
+  nameOrPath: string | undefined,
+  arg: string | undefined,
+): Promise<void> {
+  switch (action) {
+    case "list":
+      return projectsRulesList(nameOrPath);
+    case "add":
+      return projectsRulesAdd(nameOrPath, arg);
+    case "remove":
+      return projectsRulesRemove(nameOrPath, arg);
+    default:
+      console.error(`Subcomando desconhecido: sinapse projects rules ${action ?? ""}\n`);
       printHelp();
       process.exitCode = 1;
   }

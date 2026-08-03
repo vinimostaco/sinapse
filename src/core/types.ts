@@ -62,6 +62,12 @@ export interface ProjectRecord {
    * unconsented project rather than defaulting to "yes".
    */
   consented?: boolean;
+  /**
+   * Short, user-authored architecture/convention principles for this project —
+   * the per-project equivalent of specs/constitution.md. Optional so state
+   * files written before this field existed keep loading with no rules.
+   */
+  rules?: string[];
 }
 
 export interface DiscoveredProject {

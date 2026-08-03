@@ -9,6 +9,7 @@ import { HelpBar } from "./components/HelpBar.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
 import { RequiredTextInput } from "./components/RequiredTextInput.js";
+import { RuleListInput } from "./components/RuleListInput.js";
 import { SynapseAnimation } from "./components/SynapseAnimation.js";
 import { discoverProjects } from "../core/scanner.js";
 import { DEFAULT_VAULT_PATH, expandUserPath } from "../core/paths.js";
@@ -32,6 +33,7 @@ type Step =
   | { kind: "detectingEngines"; ctx: Ctx }
   | { kind: "enginePick"; ctx: Ctx; detected: DetectedAdapter[] }
   | { kind: "consent"; ctx: Ctx }
+  | { kind: "rules"; ctx: Ctx; index: number }
   | { kind: "saving"; ctx: Ctx }
   | { kind: "done"; ctx: Ctx }
   | { kind: "error"; message: string };
@@ -49,6 +51,8 @@ interface Ctx {
   aiEngineId: string;
   /** Paths of projects the user explicitly agreed to send to the AI engine. */
   consentedPaths: Set<string>;
+  /** Principal rules declared per project (by path), see specs/003-regras-do-projeto. */
+  rulesByPath: Record<string, string[]>;
 }
 
 /** Order used only to compute "passo N de M" progress — approximate across branches. */
@@ -64,6 +68,7 @@ const STEP_ORDER: Step["kind"][] = [
   "detectingEngines",
   "enginePick",
   "consent",
+  "rules",
   "saving",
   "done",
 ];
@@ -153,6 +158,7 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
       vaultSubpath: id,
       lastFullScan: null,
       consented: ctx.consentedPaths.has(p.path),
+      rules: ctx.rulesByPath[p.path] ?? [],
     };
   });
   await saveProjects(projects);
@@ -253,6 +259,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           notionParentPageId: "",
           aiEngineId: "",
           consentedPaths: new Set(),
+          rulesByPath: {},
         };
         return renderVaultChoice(ctx, setStep);
       }
@@ -278,6 +285,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
                   notionParentPageId: "",
                   aiEngineId: "",
                   consentedPaths: new Set(),
+                  rulesByPath: {},
                 },
               })
             }
@@ -421,16 +429,53 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           <Box marginTop={1}>
             <MultiSelect
               items={step.ctx.selected.map((p) => ({ label: p.name, value: p.path, hint: p.path }))}
-              onSubmit={(consented) =>
-                setStep({
-                  kind: "saving",
-                  ctx: { ...step.ctx, consentedPaths: new Set(consented) },
-                })
-              }
+              onSubmit={(consented) => {
+                const nextCtx = { ...step.ctx, consentedPaths: new Set(consented) };
+                // "projects" already requires at least one selection (MultiSelect
+                // refuses an empty submit), so this is always non-empty in
+                // practice — guarded anyway rather than relying on that from afar.
+                setStep(
+                  nextCtx.selected.length > 0
+                    ? { kind: "rules", ctx: nextCtx, index: 0 }
+                    : { kind: "saving", ctx: nextCtx },
+                );
+              }}
             />
           </Box>
         </Panel>
       );
+
+    case "rules": {
+      // index is always in bounds: the transition into "rules" only happens
+      // with a non-empty selection, and each submit either advances within
+      // bounds or jumps straight to "saving" (see the two setStep calls below
+      // and in the "consent" case above).
+      const project = step.ctx.selected[step.index]!;
+      return (
+        <Panel title={`Regras principais (${step.index + 1}/${step.ctx.selected.length})`}>
+          <Text dimColor>
+            Convencoes ou restricoes que a IA deve sempre respeitar ao descrever este projeto —
+            opcional, a maioria dos projetos nao declara nenhuma.
+          </Text>
+          <Box marginTop={1}>
+            <RuleListInput
+              projectName={project.name}
+              onSubmit={(rules) => {
+                const rulesByPath = { ...step.ctx.rulesByPath };
+                if (rules.length > 0) rulesByPath[project.path] = rules;
+                const nextCtx = { ...step.ctx, rulesByPath };
+                const nextIndex = step.index + 1;
+                setStep(
+                  nextIndex < step.ctx.selected.length
+                    ? { kind: "rules", ctx: nextCtx, index: nextIndex }
+                    : { kind: "saving", ctx: nextCtx },
+                );
+              }}
+            />
+          </Box>
+        </Panel>
+      );
+    }
 
     case "saving":
       return (
@@ -461,6 +506,13 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
                 <Text dimColor>motor de IA  </Text>
                 {step.ctx.aiEngineId}
               </Text>
+              {Object.keys(step.ctx.rulesByPath).length > 0 ? (
+                <Text>
+                  <Text dimColor>regras       </Text>
+                  {Object.values(step.ctx.rulesByPath).reduce((n, r) => n + r.length, 0)} declarada(s)
+                  em {Object.keys(step.ctx.rulesByPath).length} projeto(s)
+                </Text>
+              ) : null}
             </Box>
           </Panel>
           <Box marginTop={1} flexDirection="column">

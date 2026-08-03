@@ -37,3 +37,5 @@ Veja:
   alternativas descartadas.
 - [`specs/002-fase-3-restante/spec.md`](specs/002-fase-3-restante/spec.md) — backend
   Logseq, `launchd` no macOS e distribuição multiplataforma.
+- [`specs/003-regras-do-projeto/spec.md`](specs/003-regras-do-projeto/spec.md) — regras
+  principais por projeto, definidas pelo usuário e respeitadas pela IA.

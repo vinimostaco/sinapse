@@ -9,6 +9,14 @@ export interface ProjectIndex {
   lastAnalyzedAt: string | null;
   /** module slug -> module fingerprint, so only changed modules are re-analyzed. */
   modules: Record<string, string>;
+  /**
+   * Hash of ProjectRecord.rules at the last hub regeneration. Gates the hub
+   * note the same way sourceHash does — a rules-only change (no code change)
+   * must still trigger a regeneration, since the rules section and the
+   * AI-facing prompt both depend on it. Optional so a v2 file with no rules
+   * yet just triggers one extra regeneration, never a data loss.
+   */
+  rulesHash?: string | null;
 }
 
 const EMPTY: ProjectIndex = {
@@ -16,6 +24,7 @@ const EMPTY: ProjectIndex = {
   sourceHash: null,
   lastAnalyzedAt: null,
   modules: {},
+  rulesHash: null,
 };
 
 /**

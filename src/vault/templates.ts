@@ -11,6 +11,17 @@ export function renderAnalysisMarkdown(result: AnalysisResult): string {
   return parts.filter((p) => p !== "").join("\n\n");
 }
 
+/**
+ * Deterministic, not AI-authored — same category as the module list glued on
+ * in analyzeProject.ts. Lives inside the same `generated` region rather than a
+ * region of its own; see specs/003-regras-do-projeto/plan.md, "Decisão
+ * central", for why a second region was rejected.
+ */
+export function renderRulesSection(rules: string[]): string {
+  if (rules.length === 0) return "";
+  return `### Regras do projeto\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
+}
+
 export const USER_REGION_PLACEHOLDER =
   "_Adicione suas anotacoes aqui — o Sinapse nunca sobrescreve esta secao._";
 
