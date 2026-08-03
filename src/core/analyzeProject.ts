@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { AiEngineAdapter, AnalysisResult } from "../adapters/types.js";
 import type { VaultBackend } from "../vault/types.js";
-import { renderAnalysisMarkdown, renderRulesSection } from "../vault/templates.js";
+import { MODULES_HEADING, renderAnalysisMarkdown, renderRulesSection } from "../vault/templates.js";
 import { computeSourceFingerprint } from "./fingerprint.js";
 import { gatherProjectContext } from "./gatherContext.js";
 import { sha256 } from "./hash.js";
@@ -194,7 +194,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   const rulesSection = renderRulesSection(rules);
   const moduleList =
     modules.length > 0
-      ? `### Modulos\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
+      ? `${MODULES_HEADING}\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
       : "";
   const droppedNote =
     dropped.length > 0

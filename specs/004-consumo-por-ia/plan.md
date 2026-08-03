@@ -229,8 +229,22 @@ contexto, e é exatamente o conteúdo que a spec já classificou como re-derivá
   qualquer ferramenta ser escrita.
 - **Consentimento (`mcp setup`, `projects mcp allow/deny`) — NÃO INICIADA**: pode ser feito em
   paralelo ao servidor; é estado local, sem dependência do protocolo.
-- **Export — NÃO INICIADA**: independente do MCP. É a metade barata e pode ser entregue
-  primeiro, inclusive como forma de validar o valor do conteúdo antes de investir no servidor.
+- **Export — IMPLEMENTADA**: `src/export/contextFile.ts` (escrita reconciliada, a regra de
+  quatro casos), `src/export/content.ts` (o que vai no arquivo) e `sinapse export` em
+  `cli/commands/export.ts`. Estado novo em `ProjectRecord`: `exportPath` e `exportedHashes`.
+
+  Uma decisão a mais que a regra de quatro casos não previa: **edição feita *dentro* da
+  região também é recusada**, não só a remoção dos marcadores. O requisito 10 fala em
+  preservar o conteúdo de fora, mas o princípio 4 fala em não sobrescrever edição manual, e
+  fora do vault não existe `sinapse review` onde propor. Por isso `exportedHashes` guarda o
+  hash do que foi escrito por arquivo: divergiu, recusa e explica; `--force` é a saída
+  explícita. Sem isso o export seria o único lugar do produto que sobrescreve o usuário
+  calado.
+
+  Verificado de ponta a ponta com a CLI real contra um vault de mentira: append preservando
+  o `CLAUDE.md` que já existia, segunda execução `unchanged` sem reescrever o arquivo,
+  recusa com edição dentro da região, recusa com marcadores apagados (arquivo intacto nos
+  dois), e `--force` recriando a seção sem perder o texto do usuário.
 - **Validação com cliente real — NÃO INICIADA, e é o que de fato conta.** Mesma classe de
   lacuna já registrada para `launchd` e para os adapters `codex`/`github-copilot-cli`: teste
   unitário passando não é o mesmo que um cliente MCP real conversando com o servidor, e só o

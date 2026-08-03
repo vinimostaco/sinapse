@@ -68,6 +68,22 @@ export interface ProjectRecord {
    * files written before this field existed keep loading with no rules.
    */
   rules?: string[];
+  /**
+   * Directory `sinapse export` writes the agent context files into. Absent until
+   * the first export, which defaults it to the project root — the export never
+   * decides this silently on the user's behalf a second time.
+   */
+  exportPath?: string;
+  /**
+   * sha256 of the region content last exported, per absolute file path.
+   *
+   * Exists so an edit made inside the Sinapse region of a CLAUDE.md is caught
+   * instead of overwritten: outside the vault there is no `sinapse review` to
+   * fall back on, so the export refuses and says so. Its presence also marks
+   * that Sinapse wrote to that file before, which is what distinguishes "the
+   * user deleted our markers" (refuse) from "this file was never ours" (append).
+   */
+  exportedHashes?: Record<string, string>;
 }
 
 export interface DiscoveredProject {

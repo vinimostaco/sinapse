@@ -19,8 +19,16 @@ export function renderAnalysisMarkdown(result: AnalysisResult): string {
  */
 export function renderRulesSection(rules: string[]): string {
   if (rules.length === 0) return "";
-  return `### Regras do projeto\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
+  return `${RULES_HEADING}\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
 }
+
+/**
+ * The deterministic sections appended after the AI's prose, as constants because
+ * the export (src/export/) has to find where that prose ends in order to leave
+ * them out — duplicating the literals would let the two drift apart silently.
+ */
+export const RULES_HEADING = "### Regras do projeto";
+export const MODULES_HEADING = "### Modulos";
 
 export const USER_REGION_PLACEHOLDER =
   "_Adicione suas anotacoes aqui — o Sinapse nunca sobrescreve esta secao._";

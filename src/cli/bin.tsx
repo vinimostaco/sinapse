@@ -27,6 +27,7 @@ import {
   projectsRulesRemove,
 } from "./commands/projects.js";
 import { relationsList, relationsScan } from "./commands/relations.js";
+import { runExport } from "./commands/export.js";
 import { resolveEngineAdapter } from "../adapters/registry.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
@@ -46,6 +47,11 @@ function printHelp(): void {
   sinapse projects rules list <nome>          Lista as regras principais do projeto
   sinapse projects rules add <nome> <regra>   Adiciona uma regra principal
   sinapse projects rules remove <nome> <n>    Remove a regra de indice n (ver 'rules list')
+
+  sinapse export <nome>      Escreve CLAUDE.md e AGENTS.md na raiz do projeto
+    --path <dir>             Escolhe outro destino (lembrado nas proximas vezes)
+    --force                  Reescreve mesmo com edicao manual na secao do Sinapse
+  sinapse export --all       Exporta todos os projetos habilitados
 
   sinapse relations scan     Detecta candidatas de relacao entre projetos (heuristica local)
   sinapse relations review   Revisa candidatas pendentes (aceitar/rejeitar com motivo)
@@ -204,6 +210,9 @@ async function main(): Promise<void> {
 
     case "relations":
       return handleRelations(rest[0], rest.slice(1));
+
+    case "export":
+      return runExport(rest);
 
     case "review": {
       const config = await loadConfig();
