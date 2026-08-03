@@ -1,9 +1,10 @@
 import path from "node:path";
 import type { AiEngineAdapter, AnalysisResult } from "../adapters/types.js";
 import type { VaultBackend } from "../vault/types.js";
-import { renderAnalysisMarkdown } from "../vault/templates.js";
+import { renderAnalysisMarkdown, renderRulesSection } from "../vault/templates.js";
 import { computeSourceFingerprint } from "./fingerprint.js";
 import { gatherProjectContext } from "./gatherContext.js";
+import { sha256 } from "./hash.js";
 import { discoverModules, readModuleFiles, type ProjectModule } from "./modules.js";
 import { loadProjectIndex, saveProjectIndex } from "./projectIndex.js";
 import type { ProjectRecord, ReconcileStrategy } from "./types.js";
@@ -113,7 +114,11 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
 
   const { modules, dropped } = await discoverModules(project.path, opts.maxModules);
   const staleModules = modules.filter((m) => opts.force || index.modules[m.slug] !== m.hash);
-  const projectStale = opts.force || index.sourceHash !== sourceHash;
+  // Rules affect only the hub (prompt + section below), never module notes, so
+  // they gate projectStale but never staleModules — a rules-only edit must not
+  // re-bill every module.
+  const rulesHash = sha256((project.rules ?? []).join("\n"));
+  const projectStale = opts.force || index.sourceHash !== sourceHash || index.rulesHash !== rulesHash;
 
   if (!projectStale && staleModules.length === 0 && (await vault.readNoteRaw(relPath)) !== null) {
     return { kind: "skipped", reason: "unchanged" };
@@ -174,11 +179,19 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   }
 
   // --- project hub ---
-  const projectResult = await invoke(PROJECT_PROMPT, [
+  const rules = project.rules ?? [];
+  const projectPrompt =
+    rules.length > 0
+      ? `${PROJECT_PROMPT}\n\nRegras que este projeto declara e que a descricao deve respeitar:\n${rules
+          .map((r) => `- ${r}`)
+          .join("\n")}`
+      : PROJECT_PROMPT;
+  const projectResult = await invoke(projectPrompt, [
     ...context.files,
     { path: "(arvore de diretorios)", content: context.tree },
   ]);
 
+  const rulesSection = renderRulesSection(rules);
   const moduleList =
     modules.length > 0
       ? `### Modulos\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
@@ -197,7 +210,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
       sourceHash,
       generatedBy: adapter.id,
       generatedAt: new Date().toISOString(),
-      generatedBody: [renderAnalysisMarkdown(projectResult), moduleList]
+      generatedBody: [renderAnalysisMarkdown(projectResult), rulesSection, moduleList]
         .filter((p) => p !== "")
         .join("\n\n") + droppedNote,
     },
@@ -209,6 +222,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     sourceHash,
     lastAnalyzedAt: new Date().toISOString(),
     modules: nextModules,
+    rulesHash,
   });
 
   return {

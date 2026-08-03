@@ -100,4 +100,72 @@ export async function installSystemdUnit(): Promise<string> {
   return unitPath;
 }
 
-export { UNIT_NAME };
+const LAUNCH_AGENTS_DIR = path.join(os.homedir(), "Library", "LaunchAgents");
+const LAUNCH_AGENT_LABEL = "com.sinapse.daemon";
+
+export function launchdAvailable(): boolean {
+  return process.platform === "darwin";
+}
+
+function escapeXml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * launchd equivalent of renderUnitFile(). Not exercised against real launchd
+ * (no macOS available in this environment) — see plan.md, "Grau de validação".
+ * PATH is injected explicitly for the same reason it is in renderUnitFile():
+ * launchd does not source login-shell rc files either, and on macOS that most
+ * commonly bites via Homebrew (/opt/homebrew/bin) missing from the daemon's PATH.
+ */
+export function renderLaunchAgentPlist(): string {
+  const { command, args } = selfInvocation(["daemon", "run"]);
+  const programArguments = [command, ...args]
+    .map((arg) => `        <string>${escapeXml(arg)}</string>`)
+    .join("\n");
+  const inheritedPath = process.env.PATH ?? "";
+  const logPath = path.join(LOGS_DIR, "daemon.out.log");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${LAUNCH_AGENT_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array>
+${programArguments}
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>${escapeXml(inheritedPath)}</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>${escapeXml(os.homedir())}</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>${escapeXml(logPath)}</string>
+    <key>StandardErrorPath</key>
+    <string>${escapeXml(logPath)}</string>
+</dict>
+</plist>
+`;
+}
+
+export async function installLaunchAgent(): Promise<string> {
+  await fs.mkdir(LAUNCH_AGENTS_DIR, { recursive: true });
+  await fs.mkdir(LOGS_DIR, { recursive: true });
+  const plistPath = path.join(LAUNCH_AGENTS_DIR, `${LAUNCH_AGENT_LABEL}.plist`);
+  await fs.writeFile(plistPath, renderLaunchAgentPlist(), "utf8");
+  const uid = process.getuid?.() ?? 0;
+  await execFileAsync("launchctl", ["bootstrap", `gui/${uid}`, plistPath]);
+  return plistPath;
+}
+
+export { UNIT_NAME, LAUNCH_AGENT_LABEL };

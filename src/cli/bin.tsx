@@ -22,9 +22,12 @@ import {
   projectsList,
   projectsRemove,
   projectsRevoke,
+  projectsRulesAdd,
+  projectsRulesList,
+  projectsRulesRemove,
 } from "./commands/projects.js";
 import { relationsList, relationsScan } from "./commands/relations.js";
-import { getAdapter } from "../adapters/registry.js";
+import { resolveEngineAdapter } from "../adapters/registry.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
 
@@ -40,6 +43,9 @@ function printHelp(): void {
   sinapse projects remove <nome>    Remove um projeto (as notas no vault ficam)
   sinapse projects consent [nome]   Autoriza envio do codigo a IA (todos, se omitido)
   sinapse projects revoke <nome>    Revoga o consentimento de um projeto
+  sinapse projects rules list <nome>          Lista as regras principais do projeto
+  sinapse projects rules add <nome> <regra>   Adiciona uma regra principal
+  sinapse projects rules remove <nome> <n>    Remove a regra de indice n (ver 'rules list')
 
   sinapse relations scan     Detecta candidatas de relacao entre projetos (heuristica local)
   sinapse relations review   Revisa candidatas pendentes (aceitar/rejeitar com motivo)
@@ -52,7 +58,7 @@ function printHelp(): void {
   sinapse daemon pause       Suspende o processamento da fila
   sinapse daemon resume      Retoma o processamento
   sinapse daemon logs [n]    Mostra as ultimas n linhas do log (padrao 50)
-  sinapse daemon install     Instala unit systemd --user para iniciar na sessao
+  sinapse daemon install     Instala servico do SO (systemd --user / launchd) para iniciar na sessao
   sinapse daemon run         Roda o daemon em primeiro plano (uso interno)
 
   sinapse help               Mostra esta mensagem`);
@@ -77,8 +83,29 @@ async function handleProjects(sub: string | undefined, rest: string[]): Promise<
       return projectsConsent(rest[0]);
     case "revoke":
       return projectsRevoke(rest[0]);
+    case "rules":
+      return handleProjectsRules(rest[0], rest[1], rest[2]);
     default:
       console.error(`Subcomando desconhecido: sinapse projects ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+async function handleProjectsRules(
+  action: string | undefined,
+  nameOrPath: string | undefined,
+  arg: string | undefined,
+): Promise<void> {
+  switch (action) {
+    case "list":
+      return projectsRulesList(nameOrPath);
+    case "add":
+      return projectsRulesAdd(nameOrPath, arg);
+    case "remove":
+      return projectsRulesRemove(nameOrPath, arg);
+    default:
+      console.error(`Subcomando desconhecido: sinapse projects rules ${action ?? ""}\n`);
       printHelp();
       process.exitCode = 1;
   }
@@ -97,7 +124,7 @@ async function handleRelations(sub: string | undefined, _rest: string[]): Promis
         process.exitCode = 1;
         return;
       }
-      const adapter = getAdapter(config.aiEngine.adapterId);
+      const adapter = resolveEngineAdapter(config.aiEngine);
       if (!adapter) {
         console.error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado no registro de adapters.`);
         process.exitCode = 1;
@@ -106,7 +133,7 @@ async function handleRelations(sub: string | undefined, _rest: string[]): Promis
       if (requireTTY("A revisao de relacoes")) {
         render(
           <RelationsReviewApp
-            vaultPath={config.vault.path}
+            config={config}
             reconcileStrategy={config.reconcileStrategy}
             adapter={adapter}
           />,
@@ -185,7 +212,7 @@ async function main(): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      if (requireTTY("A revisao interativa")) render(<ReviewApp vaultPath={config.vault.path} />);
+      if (requireTTY("A revisao interativa")) render(<ReviewApp config={config} />);
       return;
     }
 

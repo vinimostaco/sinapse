@@ -24,6 +24,10 @@ esse entendimento a cada interação.
   manualmente.
 - **Gerenciar projetos depois**: o usuário adiciona um projeto novo à lista, remove um que
   não quer mais rastrear, ou troca o motor de IA usado.
+- **Descobrir relações entre projetos**: o usuário tem vários projetos que conversam entre
+  si (um consome o pacote do outro, dois escrevem na mesma tabela). O Sinapse propõe essas
+  ligações a partir de sinais no próprio código e o usuário confirma ou rejeita cada uma —
+  o que vira uma nota de relações no vault, ligando os projetos no grafo do Obsidian.
 
 ## Fluxos de usuário
 
@@ -34,8 +38,9 @@ esse entendimento a cada interação.
    (`.git`, `package.json`, `pyproject.toml`/`setup.py`, `go.mod`, `Cargo.toml`, `pom.xml`,
    `.csproj`, `Gemfile`, `composer.json`, entre outros), com suporte a monorepos/workspaces
    (pnpm/lerna/etc.) surfaçando sub-pacotes como itens filhos.
-3. Setup do vault: apontar para um vault existente, ou criar um novo (caminho default ou
-   customizado).
+3. Escolha de onde as notas ficam: Obsidian (apontar para um vault existente ou criar um
+   novo, caminho default ou customizado) ou Notion (colar a página onde o banco 'Sinapse'
+   será criado, com a integração já compartilhada com ela).
 4. Escolha do motor de IA entre os detectados na máquina (ver `plan.md` para o mecanismo
    de detecção). Se nenhum motor for detectado, o usuário pode configurar uma API key
    diretamente como fallback.
@@ -43,11 +48,23 @@ esse entendimento a cada interação.
    (relevante principalmente para motores não-locais).
 
 ### Consulta e revisão
-- O usuário abre o vault normalmente no Obsidian; as notas geradas ficam organizadas por
-  projeto, navegáveis e linkadas entre si.
-- Quando existe conflito (nota editada à mão + código mudou), a nota mostra um bloco
-  "atualização proposta" inline; `sinapse review` lista todos os conflitos pendentes em
-  todos os projetos.
+- O usuário abre o vault normalmente na ferramenta escolhida; as notas geradas ficam
+  organizadas por projeto, navegáveis e linkadas entre si.
+- Quando existe conflito (nota editada à mão + código mudou), a nota mostra a atualização
+  proposta ao lado do conteúdo atual — um bloco delimitado no Obsidian, um toggle na
+  página do Notion; `sinapse review` lista todos os conflitos pendentes em todos os
+  projetos, seja qual for o backend.
+
+### Relações entre projetos
+1. `sinapse relations scan` procura, entre os projetos já habilitados e consentidos,
+   sinais de que um depende do outro. Nenhuma relação é escrita no vault por conta
+   própria — todas nascem como candidatas.
+2. `sinapse relations review` mostra cada candidata com a evidência que a gerou (arquivo,
+   linha, trecho) e o usuário confirma ou rejeita.
+3. Ao rejeitar, o usuário explica o motivo em texto livre. Essa explicação alimenta o
+   sistema: uma rejeição do tipo "esse identificador é genérico demais" faz o identificador
+   parar de gerar candidatas para qualquer par de projetos daí em diante.
+4. Só as relações confirmadas viram `[[wikilink]]` na nota de relações do vault.
 
 ## Requisitos funcionais (v1)
 
@@ -55,8 +72,9 @@ esse entendimento a cada interação.
    configuráveis, com uma raiz de busca explicitamente confirmada pelo usuário.
 2. O sistema deve permitir habilitar "todos os projetos detectados" ou uma seleção
    específica, e permitir alterar essa seleção depois.
-3. O sistema deve permitir configurar um vault do Obsidian existente ou criar um novo em
-   um caminho default ou customizado.
+3. O sistema deve permitir escolher onde as notas ficam: um vault do Obsidian (existente
+   ou criado num caminho default ou customizado) ou um banco de dados do Notion sob uma
+   página que o usuário indica.
 4. O sistema deve detectar motores de IA já disponíveis na máquina do usuário (CLIs
    instaladas/configuradas) e permitir escolher qual usar, com fallback para API key
    fornecida pelo usuário.
@@ -70,12 +88,18 @@ esse entendimento a cada interação.
    consultar status.
 9. O sistema deve oferecer uma interface de revisão para o usuário decidir sobre notas em
    conflito.
+10. O sistema deve propor relações entre projetos habilitados a partir de sinais no
+    próprio código, sempre acompanhadas da evidência que as originou, e só registrá-las no
+    vault depois de confirmação humana explícita.
 
 ## Não-objetivos (v1)
 
 - Não gerenciar sincronização do vault entre dispositivos.
 - Não embutir ou cobrar por uma API key própria de IA.
-- Não suportar backends de armazenamento além do Obsidian.
+- ~~Não suportar backends de armazenamento além do Obsidian.~~ **Revisto**: o Notion
+  passou a ser suportado como backend alternativo (ver `plan.md`). A escolha continua
+  sendo de um backend por instalação — coordenar dois donos para a mesma nota segue
+  fora de escopo.
 - Não escanear a máquina inteira sem uma raiz de busca configurada explicitamente.
 - Não coordenar múltiplas máquinas escrevendo no mesmo vault simultaneamente.
 

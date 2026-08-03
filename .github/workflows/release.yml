@@ -1,0 +1,81 @@
+name: Release
+
+# Cross-compiled binaries cannot be executed on the host that built them (see
+# specs/002-fase-3-restante/plan.md, "Não verificável nesta máquina"). Each
+# target that has a real runner available builds AND smoke-tests on that
+# runner; only darwin-x64 (no free Intel macOS runner) skips the smoke test.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            name: linux-x64
+            build: build:linux-x64
+            artifact: dist/sinapse-linux-x64
+            smoke: true
+          - runner: macos-latest
+            name: darwin-arm64
+            build: build:darwin-arm64
+            artifact: dist/sinapse-darwin-arm64
+            smoke: true
+          - runner: macos-latest
+            name: darwin-x64
+            build: build:darwin-x64
+            artifact: dist/sinapse-darwin-x64
+            smoke: false
+          - runner: windows-latest
+            name: windows-x64
+            build: build:windows-x64
+            artifact: dist/sinapse-windows-x64.exe
+            smoke: true
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run ${{ matrix.build }}
+
+      - name: Smoke test (--help sai 0)
+        if: matrix.smoke
+        shell: bash
+        run: ${{ matrix.artifact }} --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sinapse-${{ matrix.name }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Achatar artefatos baixados
+        run: |
+          mkdir -p release
+          find artifacts -type f -exec cp {} release/ \;
+          ls -la release
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true

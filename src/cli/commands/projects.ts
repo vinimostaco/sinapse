@@ -153,3 +153,88 @@ export async function projectsRevoke(nameOrPath: string | undefined): Promise<vo
   await saveProjects(projects);
   console.log(`Consentimento revogado: ${nameOrPath}. Nenhum codigo dele sera enviado a IA.`);
 }
+
+function findOneProject(projects: ProjectRecord[], nameOrPath: string): ProjectRecord | null {
+  const target = expandUserPath(nameOrPath);
+  return projects.find((p) => p.name === nameOrPath || p.path === target) ?? null;
+}
+
+/**
+ * Short architecture/convention principles the AI should respect when
+ * describing this project — see specs/003-regras-do-projeto/spec.md. Kept as
+ * a small, dedicated command rather than folded into onboarding-only input,
+ * same reasoning as `projectsAdd`: no reason to lose the rest of the config
+ * just to add or fix one rule later.
+ */
+export async function projectsRulesList(nameOrPath: string | undefined): Promise<void> {
+  if (!nameOrPath) {
+    console.error("Uso: sinapse projects rules list <nome|caminho>");
+    process.exitCode = 1;
+    return;
+  }
+  const projects = await loadProjects();
+  const project = findOneProject(projects, nameOrPath);
+  if (!project) {
+    console.error(`Projeto nao encontrado: ${nameOrPath}`);
+    process.exitCode = 1;
+    return;
+  }
+  const rules = project.rules ?? [];
+  if (rules.length === 0) {
+    console.log(`Nenhuma regra declarada para ${project.name}.`);
+    return;
+  }
+  rules.forEach((r, i) => console.log(`${i + 1}. ${r}`));
+}
+
+export async function projectsRulesAdd(
+  nameOrPath: string | undefined,
+  rule: string | undefined,
+): Promise<void> {
+  if (!nameOrPath || !rule) {
+    console.error('Uso: sinapse projects rules add <nome|caminho> "<regra>"');
+    process.exitCode = 1;
+    return;
+  }
+  const projects = await loadProjects();
+  const project = findOneProject(projects, nameOrPath);
+  if (!project) {
+    console.error(`Projeto nao encontrado: ${nameOrPath}`);
+    process.exitCode = 1;
+    return;
+  }
+  project.rules = [...(project.rules ?? []), rule.trim()];
+  await saveProjects(projects);
+  console.log(`Regra adicionada a ${project.name} (${project.rules.length} no total).`);
+  console.log("Rode `sinapse scan` para refletir no vault.");
+}
+
+export async function projectsRulesRemove(
+  nameOrPath: string | undefined,
+  indexArg: string | undefined,
+): Promise<void> {
+  const index = Number(indexArg);
+  if (!nameOrPath || !indexArg || !Number.isInteger(index) || index < 1) {
+    console.error("Uso: sinapse projects rules remove <nome|caminho> <indice>");
+    console.error("O indice e o numero mostrado por `sinapse projects rules list`.");
+    process.exitCode = 1;
+    return;
+  }
+  const projects = await loadProjects();
+  const project = findOneProject(projects, nameOrPath);
+  if (!project) {
+    console.error(`Projeto nao encontrado: ${nameOrPath}`);
+    process.exitCode = 1;
+    return;
+  }
+  const rules = project.rules ?? [];
+  if (index > rules.length) {
+    console.error(`Indice fora do intervalo: ${project.name} tem ${rules.length} regra(s).`);
+    process.exitCode = 1;
+    return;
+  }
+  const [removed] = rules.splice(index - 1, 1);
+  project.rules = rules;
+  await saveProjects(projects);
+  console.log(`Removida: ${removed}`);
+}

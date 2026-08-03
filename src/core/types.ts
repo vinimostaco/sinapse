@@ -6,11 +6,31 @@ export interface SinapseConfig {
   scanMode: ScanMode;
   scanRoots: string[];
   vault: {
+    /** Filesystem path — used by the Obsidian backend only. */
     path: string;
     created: boolean;
+    /**
+     * Optional so configs written before Notion existed keep loading as
+     * Obsidian. One backend per install: two backends would mean two owners for
+     * the same note, and coordinating concurrent writers is an explicit
+     * non-objective (spec.md).
+     */
+    backend?: "obsidian" | "notion";
+    notion?: {
+      /** Page the Sinapse database lives under; must be shared with the integration. */
+      parentPageId: string;
+      /** Cached pointer — rediscovered by search when missing or stale. */
+      databaseId?: string;
+    };
   };
   aiEngine: {
     adapterId: string;
+    /**
+     * Engines tried, in order, when the primary one fails — a missing CLI, a
+     * rejected key, a stopped server, an empty or malformed reply. Optional so
+     * configs written before chaining existed keep loading as a single engine.
+     */
+    fallbackIds?: string[];
   };
   reconcileStrategy: ReconcileStrategy;
   concurrency: number;
@@ -42,6 +62,12 @@ export interface ProjectRecord {
    * unconsented project rather than defaulting to "yes".
    */
   consented?: boolean;
+  /**
+   * Short, user-authored architecture/convention principles for this project —
+   * the per-project equivalent of specs/constitution.md. Optional so state
+   * files written before this field existed keep loading with no rules.
+   */
+  rules?: string[];
 }
 
 export interface DiscoveredProject {
@@ -49,4 +75,6 @@ export interface DiscoveredProject {
   name: string;
   markers: string[];
   isWorkspaceMember: boolean;
+  /** "origin" remote URL read from .git/config, or null when there's no .git or no remote configured. */
+  remoteUrl: string | null;
 }

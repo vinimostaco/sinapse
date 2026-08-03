@@ -1,9 +1,9 @@
-import { getAdapter } from "../../adapters/registry.js";
+import { resolveEngineAdapter } from "../../adapters/registry.js";
 import { analyzeProject } from "../../core/analyzeProject.js";
 import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
 import { writeRelationsNote } from "../../core/relations/note.js";
 import { scanRelations } from "../../core/relations/scan.js";
-import { ObsidianVaultBackend } from "../../vault/obsidian.js";
+import { createVaultBackend } from "../../vault/factory.js";
 
 /**
  * One-shot scan, incremental by default.
@@ -21,7 +21,7 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
     return;
   }
 
-  const adapter = getAdapter(config.aiEngine.adapterId);
+  const adapter = resolveEngineAdapter(config.aiEngine);
   if (!adapter) {
     console.error(`Motor de IA '${config.aiEngine.adapterId}' nao encontrado no registro de adapters.`);
     process.exitCode = 1;
@@ -35,7 +35,7 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
     return;
   }
 
-  const vault = new ObsidianVaultBackend(config.vault.path);
+  const vault = createVaultBackend(config);
   await vault.init();
 
   for (const project of projects) {

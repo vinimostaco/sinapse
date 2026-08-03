@@ -1,7 +1,14 @@
 import { DaemonClient } from "../../daemon/client.js";
 import { readLog, LOG_PATH } from "../../daemon/log.js";
 import { isDaemonRunning } from "../../daemon/socket.js";
-import { installSystemdUnit, spawnDetachedDaemon, systemdAvailable, UNIT_NAME } from "../../daemon/supervisor.js";
+import {
+  installLaunchAgent,
+  installSystemdUnit,
+  launchdAvailable,
+  spawnDetachedDaemon,
+  systemdAvailable,
+  UNIT_NAME,
+} from "../../daemon/supervisor.js";
 import type { DaemonStatus } from "../../daemon/protocol.js";
 
 async function withClient<T>(fn: (client: DaemonClient) => Promise<T>): Promise<T | null> {
@@ -93,6 +100,23 @@ export function daemonLogs(lines = 50): void {
 }
 
 export async function daemonInstall(): Promise<void> {
+  if (launchdAvailable()) {
+    try {
+      const plistPath = await installLaunchAgent();
+      console.log(`LaunchAgent instalado em ${plistPath} e habilitado no login da sessao.`);
+      console.log("launchctl bootstrap tambem inicia o job agora, entao o daemon ja deve estar rodando.");
+      console.log(
+        "Nao verificado em maquina macOS real nesta sessao: se `daemon status` nao mostrar o daemon " +
+          "rodando, use `sinapse daemon start` manualmente e reporte o problema.",
+      );
+    } catch (err) {
+      console.error(`Falha ao instalar o LaunchAgent: ${(err as Error).message}`);
+      console.log("Use `sinapse daemon start` para rodar em background sem launchd.");
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (!(await systemdAvailable())) {
     console.log("systemd --user nao disponivel nesta maquina.");
     console.log("Use `sinapse daemon start` para rodar em background sem systemd,");

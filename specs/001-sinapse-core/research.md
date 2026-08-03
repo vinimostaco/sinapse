@@ -149,6 +149,163 @@ e um padrao com barra era aplicado em qualquer profundidade em vez de ancorado.
 Renomear ou mover um diretorio de projeto gera um novo id (derivado do caminho),
 logo um novo `vaultSubpath`: a nota antiga fica orfa em vez de ser atualizada.
 
+## Rodada de adapters (Fase 3)
+
+### O ambiente mudou desde o planejamento
+
+O `research.md` registrava `gemini` como não instalado. Ele está — e checar isso
+em vez de confiar na anotação derrubou uma suposição errada que já estava no
+código: assumi que a CLI do Gemini entraria em modo não-interativo sozinha
+quando o stdin não fosse um TTY. O `--help` da v0.33.0 diz o contrário: ela
+"defaults to interactive mode", e só sai disso com `-p`. Uma chamada de teste
+confirmou que `-p "" -o json` funciona, e que o `-p` anexa o stdin ao prompt —
+então o conteúdo continua indo por stdin e o argv fica mínimo.
+
+Lição: dado de ambiente registrado numa rodada anterior é hipótese, não fato.
+Custou um `--help` verificar.
+
+### Motores que saem com código 0 em caso de erro
+
+A mesma chamada revelou que o `gemini` reporta falha *dentro* do JSON
+(`{"error":{"message":"...GEMINI_API_KEY..."}}`) e ainda assim sai com código 0.
+Como o `runCli` resolve em código 0, o erro chegava ao parser como um payload
+sem análise e virava "analise vazia" — mensagem que aponta para o lugar errado.
+`analysisOutput.ts` passou a reconhecer o envelope de erro antes de procurar a
+análise. Invariante: **código de saída não é o único canal de falha de uma CLI.**
+
+### Grau de validação como dado de produto, não nota de rodapé
+
+Cinco adapters novos, cada um com um grau diferente de confiança: Ollama
+exercitado contra servidor real, Gemini com flags verificadas mas resposta de
+sucesso não, Codex e Copilot só com flags inferidas de documentação. Enterrar
+isso num comentário seria mentir por omissão para quem escolhe o motor no
+onboarding.
+
+Duas consequências no código: `detect()` nunca devolve `confidence: "high"` para
+um motor cujas flags não foram verificadas, e a ordem do registro coloca os
+exercitados primeiro. E como o problema mais provável de um adapter não validado
+é uma flag errada, cada CLI aceita `SINAPSE_<ID>_ARGS` — quem tem a ferramenta
+instalada corrige sem esperar release.
+
+### Isolamento sem flag de ferramentas
+
+O invariante "o motor não decide o que pode ler" foi estabelecido com
+`--tools ""` do Claude Code, verificado empiricamente. Nenhuma das outras CLIs
+tem equivalente que se pudesse validar aqui, e passar uma flag inventada é pior
+que não passar: uma flag desconhecida derruba a chamada inteira.
+
+A saída foi negar o que ler em vez de proibir a leitura — as demais CLIs rodam
+num diretório temporário vazio. As ferramentas de arquivo delas ficam ancoradas
+no diretório de trabalho, e ele não tem nada. O Sinapse já injeta no prompt o que
+o modelo deve ver, então nenhum adapter precisa do diretório do projeto. O Claude
+Code continua rodando dentro do projeto por ser o caminho já verificado de ponta
+a ponta.
+
+Risco residual, documentado em vez de escondido: uma CLI que leia caminho
+absoluto fora do workspace sem aprovação não é barrada por isso. Ollama e as APIs
+diretas não têm superfície de ferramenta nenhuma — é o que torna o Ollama a
+resposta real para projeto sensível.
+
+### Prazo é da cadeia, não do motor
+
+O fallback encadeado repartiu o mesmo prazo entre todos os motores em vez de dar
+o timeout cheio a cada um. Com três motores a cinco minutos, um projeto cujos
+motores estivessem todos travados prenderia um slot da fila por quinze minutos —
+o invariante "nenhuma chamada de IA sem prazo" da Fase 2 vale para a cadeia
+inteira, não só para cada elo.
+
+### API key direta com `fetch`, sem SDK de provedor
+
+Três provedores atrás da mesma interface (Anthropic, OpenAI, Google), com
+chamadas simples: um POST, sem streaming, sem ferramentas, sem estado. Usar o SDK
+oficial de cada um significaria três dependências novas num binário autocontido
+que hoje tem cinco no total, e ainda assim exigiria tratamento assimétrico. A
+orientação padrão da Anthropic para TypeScript é usar o `@anthropic-ai/sdk` — o
+desvio é consciente e fica registrado aqui.
+
+Dois detalhes que vieram junto: a key vai por header também no Google (na query
+string ela vaza em log de proxy), e uma recusa do classificador chega como HTTP
+200 com `content` vazio — ler `content[0]` às cegas transformaria isso num erro de
+parsing enganoso.
+
+## Backend do Notion: por que a reconciliação teve que mudar de mecanismo
+
+A máquina de estados da Fase 2 se apoia num hash do texto exato da região gerada.
+Isso funciona no Obsidian porque o arquivo volta byte a byte igual. No Notion não
+volta: a API é baseada em blocos, e markdown -> blocos -> markdown não é a função
+identidade. Espaçamento, agrupamento de parágrafo e formatação inline se
+normalizam na volta.
+
+Aplicar o hash de markdown assim mesmo daria um conflito falso em toda varredura,
+e nota em conflito não é atualizada — ou seja, o backend nasceria com todas as
+notas congeladas. É a mesma classe do bug de fingerprint da Fase 2: um mecanismo
+que parece funcionar e deixa o produto silenciosamente inoperante.
+
+A saída foi trocar o que é comparado, não o que é feito com a comparação. Os dois
+lados agora saem da representação em blocos da própria API — `canonicalize()` lê
+tipo do bloco e texto, ignorando id, timestamp e autoria, que são do servidor. O
+que o Sinapse escreveu e o que a API devolve canonicalizam igual, e isso é
+testado explicitamente.
+
+Em cima disso entrou um sinal que o Obsidian simplesmente não tem: `last_edited_by`
+por bloco. Como o Sinapse escreve autenticado como integração, dá para saber se um
+humano tocou nos blocos gerados. Os dois sinais pegam coisas diferentes —
+`canonicalize` pega texto alterado ou bloco removido, autoria pega quem mexeu e
+desfez, ou reformatou sem mudar o texto — e qualquer um deles basta para propor
+em vez de sobrescrever. Fail closed continua valendo: hash ausente também conta
+como "não dá para provar que é nosso".
+
+### Wikilink não vira link
+
+O grafo do Obsidian é a materialização mais direta da metáfora do produto, e a
+tentação era converter `[[wikilink]]` em menção de página do Notion. Não dá sem
+quebrar a estabilidade: criar a menção exige saber o id da página destino no
+momento da escrita, então a forma canônica passaria a depender de quais páginas já
+existem — a mesma nota canonicalizaria diferente conforme a ordem do scan. O
+wikilink vira texto em `code`, visível e estável. Perde-se o grafo nativo; ganha-se
+uma nota que continua sendo atualizável.
+
+### A revisão de conflito não era do backend, e devia ser
+
+`sinapse review` percorria o diretório do vault por conta própria. Com um segundo
+backend isso não é uma limitação, é uma tela vazia: nenhum conflito aparece, e
+nada indica que a busca foi feita no lugar errado. `listConflicts`,
+`acceptProposed` e `rejectProposed` passaram para a interface `VaultBackend`.
+
+Lição repetida da Fase 2 em outro lugar: uma interface só está sendo respeitada se
+não houver caminho paralelo que a contorne.
+
+## Relações entre projetos: heurística local primeiro, IA só na interpretação
+
+O caminho óbvio seria mandar dois projetos para o motor de IA e perguntar "esses se
+relacionam?". Descartado por três razões:
+
+- **Custo e escala.** Relação é um problema quadrático: N projetos são N² pares. Uma
+  chamada de IA por par torna a feature cara justamente para quem tem muitos projetos,
+  que é exatamente quem precisa dela.
+- **Privacidade.** Detectar relação exigiria enviar código de dois projetos ao mesmo
+  tempo, incluindo pares onde um deles é sensível. A heurística local não envia nada.
+- **Verificabilidade.** Uma relação alucinada é indistinguível de uma real quando a
+  justificativa também é gerada. A heurística sempre produz um ponteiro concreto —
+  arquivo, linha, trecho — que o usuário confere em segundos.
+
+A IA entra num único ponto, onde a heurística não alcança: interpretar o texto livre em
+que o usuário explica *por que* rejeitou uma candidata. Isso é classificação de linguagem
+natural, algo que regex não faz.
+
+Essa chamada é deliberadamente engaiolada: três rótulos fixos e um identificador curto,
+nunca um prompt aberto que altere código de heurística. E falha fechado — qualquer coisa
+fora do contrato vira `false-positive`, o rótulo sem efeito colateral. O motivo é que o
+rótulo `generic-identifier` tem alcance global: ele suprime um identificador para todos os
+pares de projetos, presentes e futuros. Uma resposta malformada com poder de silenciar
+detecção em todo o sistema seria um modo de falha silencioso e difícil de perceber — o
+usuário só notaria pela ausência de propostas que ele nem sabe que deveriam existir.
+Aplica-se aqui o mesmo invariante da Fase 2: saída de motor de IA é entrada não confiável.
+
+O par write/read (em vez de "identificador aparece nos dois") é o que dá direção à
+relação: quem escreve na tabela é o provedor, quem lê é o consumidor. Sem isso a nota
+diria só "esses dois projetos se tocam", sem dizer quem depende de quem.
+
 ## Referências consultadas
 
 - Ink — https://github.com/vadimdemedes/ink

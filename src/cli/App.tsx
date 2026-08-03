@@ -8,6 +8,8 @@ import { Panel } from "./components/Panel.js";
 import { HelpBar } from "./components/HelpBar.js";
 import { MultiSelect } from "./components/MultiSelect.js";
 import { PathInput } from "./components/PathInput.js";
+import { RequiredTextInput } from "./components/RequiredTextInput.js";
+import { RuleListInput } from "./components/RuleListInput.js";
 import { SynapseAnimation } from "./components/SynapseAnimation.js";
 import { discoverProjects } from "../core/scanner.js";
 import { DEFAULT_VAULT_PATH, expandUserPath } from "../core/paths.js";
@@ -15,6 +17,8 @@ import { ensureSinapseHome, saveConfig, saveProjects } from "../core/config.js";
 import { projectIdFor } from "../core/projectId.js";
 import { detectAllAdapters, type DetectedAdapter } from "../adapters/registry.js";
 import { ObsidianVaultBackend } from "../vault/obsidian.js";
+import { NotionVaultBackend } from "../vault/notion/backend.js";
+import { notionPageIdFrom } from "../vault/notion/pageId.js";
 import type { DiscoveredProject, ProjectRecord, ScanMode, SinapseConfig } from "../core/types.js";
 
 type Step =
@@ -22,11 +26,14 @@ type Step =
   | { kind: "roots"; mode: ScanMode }
   | { kind: "discovering"; mode: ScanMode; root: string }
   | { kind: "projects"; mode: ScanMode; root: string; discovered: DiscoveredProject[] }
+  | { kind: "backendChoice"; ctx: Ctx }
+  | { kind: "notionPage"; ctx: Ctx }
   | { kind: "vaultChoice"; ctx: Ctx }
   | { kind: "vaultPath"; ctx: Ctx; label: string }
   | { kind: "detectingEngines"; ctx: Ctx }
   | { kind: "enginePick"; ctx: Ctx; detected: DetectedAdapter[] }
   | { kind: "consent"; ctx: Ctx }
+  | { kind: "rules"; ctx: Ctx; index: number }
   | { kind: "saving"; ctx: Ctx }
   | { kind: "done"; ctx: Ctx }
   | { kind: "error"; message: string };
@@ -38,9 +45,14 @@ interface Ctx {
   vaultPath: string;
   /** false when the user pointed at a vault they already have. */
   vaultIsNew: boolean;
+  backend: "obsidian" | "notion";
+  /** Notion page the Sinapse database is created under; empty for Obsidian. */
+  notionParentPageId: string;
   aiEngineId: string;
   /** Paths of projects the user explicitly agreed to send to the AI engine. */
   consentedPaths: Set<string>;
+  /** Principal rules declared per project (by path), see specs/003-regras-do-projeto. */
+  rulesByPath: Record<string, string[]>;
 }
 
 /** Order used only to compute "passo N de M" progress — approximate across branches. */
@@ -49,15 +61,18 @@ const STEP_ORDER: Step["kind"][] = [
   "roots",
   "discovering",
   "projects",
+  "backendChoice",
+  "notionPage",
   "vaultChoice",
   "vaultPath",
   "detectingEngines",
   "enginePick",
   "consent",
+  "rules",
   "saving",
   "done",
 ];
-const TOTAL_STEPS = 8; // vaultPath and discovering/detectingEngines/saving are loading/optional sub-steps
+const TOTAL_STEPS = 9; // notionPage/vaultPath and the loading steps are optional sub-steps
 
 function progressLabel(kind: Step["kind"]): string | null {
   const idx = STEP_ORDER.indexOf(kind);
@@ -101,7 +116,15 @@ export function App(): React.ReactElement {
 async function saveOnboarding(ctx: Ctx): Promise<void> {
   await ensureSinapseHome();
 
-  if (ctx.vaultIsNew) {
+  let notion: SinapseConfig["vault"]["notion"];
+
+  if (ctx.backend === "notion") {
+    // Creating the database here surfaces a bad token or an unshared page while
+    // the wizard is still open, instead of on the first unattended scan.
+    const backend = new NotionVaultBackend({ parentPageId: ctx.notionParentPageId });
+    await backend.init();
+    notion = { parentPageId: ctx.notionParentPageId };
+  } else if (ctx.vaultIsNew) {
     // The wizard promised to create the vault — do it here rather than
     // deferring to the first scan, so the user can open it in Obsidian
     // immediately after onboarding.
@@ -117,7 +140,7 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
     schemaVersion: 1,
     scanMode: ctx.mode,
     scanRoots: [ctx.root],
-    vault: { path: ctx.vaultPath, created: ctx.vaultIsNew },
+    vault: { path: ctx.vaultPath, created: ctx.vaultIsNew, backend: ctx.backend, notion },
     aiEngine: { adapterId: ctx.aiEngineId },
     reconcileStrategy: "propose",
     concurrency: 1,
@@ -135,6 +158,7 @@ async function saveOnboarding(ctx: Ctx): Promise<void> {
       vaultSubpath: id,
       lastFullScan: null,
       consented: ctx.consentedPaths.has(p.path),
+      rules: ctx.rulesByPath[p.path] ?? [],
     };
   });
   await saveProjects(projects);
@@ -200,11 +224,22 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
       );
 
     case "projects": {
-      if (step.discovered.length === 0) {
+      // Folders that only have a package.json/pyproject.toml/etc but no configured
+      // git remote are usually vendored SDKs or example dirs bundled inside some
+      // other tool, not projects the user actually works on — a remote is the
+      // signal that this is a real repo the user cloned on purpose.
+      const withRemote = step.discovered.filter((p) => p.remoteUrl);
+      const skipped = step.discovered.length - withRemote.length;
+
+      if (withRemote.length === 0) {
         return (
           <Box flexDirection="column">
-            <Panel title="Nenhum projeto encontrado" color="yellow">
-              <Text color="yellow">Nenhum projeto encontrado em {step.root}.</Text>
+            <Panel title="Nenhum repositorio encontrado" color="yellow">
+              <Text color="yellow">
+                {step.discovered.length === 0
+                  ? `Nenhum projeto encontrado em ${step.root}.`
+                  : `${step.discovered.length} pasta(s) com marcador de projeto encontradas em ${step.root}, mas nenhuma com remote git configurado.`}
+              </Text>
               <Text dimColor>
                 Marcadores procurados: .git, package.json, pyproject.toml, go.mod, Cargo.toml, etc.
               </Text>
@@ -217,29 +252,40 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         const ctx: Ctx = {
           mode: step.mode,
           root: step.root,
-          selected: step.discovered,
+          selected: withRemote,
           vaultPath: DEFAULT_VAULT_PATH,
           vaultIsNew: true,
+          backend: "obsidian",
+          notionParentPageId: "",
           aiEngineId: "",
           consentedPaths: new Set(),
+          rulesByPath: {},
         };
         return renderVaultChoice(ctx, setStep);
       }
       return (
-        <Panel title={`Selecionar projetos (${step.discovered.length} encontrados)`}>
+        <Panel title={`Selecionar projetos (${withRemote.length} encontrados)`}>
+          {skipped > 0 ? (
+            <Text dimColor>
+              {skipped} pasta(s) sem remote git configurado foram ignoradas (ex: SDKs vendorizados).
+            </Text>
+          ) : null}
           <MultiSelect
-            items={step.discovered.map((p) => ({ label: p.name, value: p, hint: p.path }))}
+            items={withRemote.map((p) => ({ label: p.name, value: p, hint: p.path }))}
             onSubmit={(selected) =>
               setStep({
-                kind: "vaultChoice",
+                kind: "backendChoice",
                 ctx: {
                   mode: step.mode,
                   root: step.root,
                   selected,
                   vaultPath: DEFAULT_VAULT_PATH,
                   vaultIsNew: true,
+                  backend: "obsidian",
+                  notionParentPageId: "",
                   aiEngineId: "",
                   consentedPaths: new Set(),
+                  rulesByPath: {},
                 },
               })
             }
@@ -247,6 +293,59 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
         </Panel>
       );
     }
+
+    case "backendChoice":
+      return (
+        <Panel title="Onde as notas devem ficar">
+          <SelectInput
+            items={[
+              { label: "Obsidian — pasta de arquivos .md na sua maquina", value: "obsidian" as const },
+              { label: "Notion — banco de dados numa pagina do seu workspace", value: "notion" as const },
+            ]}
+            onSelect={(item) =>
+              setStep(
+                item.value === "notion"
+                  ? { kind: "notionPage", ctx: { ...step.ctx, backend: "notion" } }
+                  : { kind: "vaultChoice", ctx: { ...step.ctx, backend: "obsidian" } },
+              )
+            }
+          />
+        </Panel>
+      );
+
+    case "notionPage":
+      return (
+        <Box flexDirection="column">
+          <Panel title="Pagina-raiz no Notion">
+            <Text>Cole o ID (ou a URL) da pagina onde o banco "Sinapse" sera criado.</Text>
+            <Box marginTop={1} flexDirection="column">
+              <Text dimColor>1. Crie uma integracao interna em notion.so/my-integrations</Text>
+              <Text dimColor>2. Exporte o token como NOTION_TOKEN</Text>
+              <Text dimColor>3. Na pagina, use "..." {String.fromCharCode(8250)} Conexoes e adicione a integracao</Text>
+            </Box>
+            <Box marginTop={1}>
+              <RequiredTextInput
+                prompt="ID ou URL da pagina:"
+                onSubmit={(value) => {
+                  // A paste that isn't a Notion link would otherwise throw out
+                  // of render and take the whole wizard down.
+                  try {
+                    setStep({
+                      kind: "detectingEngines",
+                      ctx: { ...step.ctx, notionParentPageId: notionPageIdFrom(value) },
+                    });
+                  } catch (err) {
+                    setStep({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+                  }
+                }}
+              />
+            </Box>
+          </Panel>
+          <Box marginTop={1}>
+            <HelpBar keys={TEXT_KEYS} />
+          </Box>
+        </Box>
+      );
 
     case "vaultChoice":
       return renderVaultChoice(step.ctx, setStep);
@@ -330,16 +429,53 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           <Box marginTop={1}>
             <MultiSelect
               items={step.ctx.selected.map((p) => ({ label: p.name, value: p.path, hint: p.path }))}
-              onSubmit={(consented) =>
-                setStep({
-                  kind: "saving",
-                  ctx: { ...step.ctx, consentedPaths: new Set(consented) },
-                })
-              }
+              onSubmit={(consented) => {
+                const nextCtx = { ...step.ctx, consentedPaths: new Set(consented) };
+                // "projects" already requires at least one selection (MultiSelect
+                // refuses an empty submit), so this is always non-empty in
+                // practice — guarded anyway rather than relying on that from afar.
+                setStep(
+                  nextCtx.selected.length > 0
+                    ? { kind: "rules", ctx: nextCtx, index: 0 }
+                    : { kind: "saving", ctx: nextCtx },
+                );
+              }}
             />
           </Box>
         </Panel>
       );
+
+    case "rules": {
+      // index is always in bounds: the transition into "rules" only happens
+      // with a non-empty selection, and each submit either advances within
+      // bounds or jumps straight to "saving" (see the two setStep calls below
+      // and in the "consent" case above).
+      const project = step.ctx.selected[step.index]!;
+      return (
+        <Panel title={`Regras principais (${step.index + 1}/${step.ctx.selected.length})`}>
+          <Text dimColor>
+            Convencoes ou restricoes que a IA deve sempre respeitar ao descrever este projeto —
+            opcional, a maioria dos projetos nao declara nenhuma.
+          </Text>
+          <Box marginTop={1}>
+            <RuleListInput
+              projectName={project.name}
+              onSubmit={(rules) => {
+                const rulesByPath = { ...step.ctx.rulesByPath };
+                if (rules.length > 0) rulesByPath[project.path] = rules;
+                const nextCtx = { ...step.ctx, rulesByPath };
+                const nextIndex = step.index + 1;
+                setStep(
+                  nextIndex < step.ctx.selected.length
+                    ? { kind: "rules", ctx: nextCtx, index: nextIndex }
+                    : { kind: "saving", ctx: nextCtx },
+                );
+              }}
+            />
+          </Box>
+        </Panel>
+      );
+    }
 
     case "saving":
       return (
@@ -370,6 +506,13 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
                 <Text dimColor>motor de IA  </Text>
                 {step.ctx.aiEngineId}
               </Text>
+              {Object.keys(step.ctx.rulesByPath).length > 0 ? (
+                <Text>
+                  <Text dimColor>regras       </Text>
+                  {Object.values(step.ctx.rulesByPath).reduce((n, r) => n + r.length, 0)} declarada(s)
+                  em {Object.keys(step.ctx.rulesByPath).length} projeto(s)
+                </Text>
+              ) : null}
             </Box>
           </Panel>
           <Box marginTop={1} flexDirection="column">

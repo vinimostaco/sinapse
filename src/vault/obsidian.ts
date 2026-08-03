@@ -2,12 +2,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../core/atomicWrite.js";
 import { reconcileNote } from "./reconcile.js";
-import type { GeneratedNoteInput, ReconcileOutcome, VaultBackend } from "./types.js";
+import { acceptProposed, listConflicts, rejectProposed } from "./review.js";
+import type { ConflictNote, GeneratedNoteInput, ReconcileOutcome, VaultBackend } from "./types.js";
 
 /**
- * The only VaultBackend implementation in v1 (see constitution — Obsidian-only
- * storage for now). Deliberately defined behind the VaultBackend interface so
- * a Phase 3 backend is additive rather than a rewrite.
+ * The reference VaultBackend: a folder of markdown files, reconciled by hashing
+ * the delimited generated region. The Notion backend alongside it cannot reuse
+ * that machinery — see notion/backend.ts for why — which is what the interface
+ * was defined up front to allow.
  */
 export class ObsidianVaultBackend implements VaultBackend {
   constructor(private readonly vaultPath: string) {}
@@ -39,5 +41,17 @@ export class ObsidianVaultBackend implements VaultBackend {
 
     await writeFileAtomic(path.join(this.vaultPath, input.relPath), content);
     return { relPath: input.relPath, status, wrote: true };
+  }
+
+  listConflicts(): Promise<ConflictNote[]> {
+    return listConflicts(this.vaultPath);
+  }
+
+  acceptProposed(relPath: string): Promise<void> {
+    return acceptProposed(this.vaultPath, relPath);
+  }
+
+  rejectProposed(relPath: string): Promise<void> {
+    return rejectProposed(this.vaultPath, relPath);
   }
 }

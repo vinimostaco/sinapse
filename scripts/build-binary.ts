@@ -1,4 +1,7 @@
 import type { BunPlugin } from "bun";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 /**
  * Ink statically imports react-devtools-core but only calls into it when
@@ -22,17 +25,40 @@ const stubReactDevtools: BunPlugin = {
 };
 
 const outfile = process.argv[2] ?? "./dist/sinapse";
+// Bun's --target for --compile, e.g. "bun-darwin-arm64" or "bun-windows-x64".
+// Omitted compiles for the host, same as before this flag existed.
+const target = process.argv[3];
 
-const result = await Bun.build({
-  entrypoints: ["./src/cli/bin.tsx"],
-  target: "bun",
-  compile: { outfile },
-  plugins: [stubReactDevtools],
-});
+const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sinapse-build-"));
+try {
+  const bundleResult = await Bun.build({
+    entrypoints: ["./src/cli/bin.tsx"],
+    target: "bun",
+    outdir: tmpDir,
+    naming: "bundle.js",
+    plugins: [stubReactDevtools],
+  });
 
-if (!result.success) {
-  for (const log of result.logs) console.error(log);
-  process.exit(1);
+  if (!bundleResult.success) {
+    for (const log of bundleResult.logs) console.error(log);
+    process.exit(1);
+  }
+
+  // Bun.build's JS-API `compile` option silently falls back to a plain bundle
+  // instead of writing a standalone binary on this Bun version — the CLI's
+  // `--compile` flag is the path that actually produces one, so bundle above
+  // (to apply the plugin) and then compile the already-bundled entry here.
+  await fs.mkdir(path.dirname(outfile), { recursive: true });
+  const compileArgs = ["bun", "build", path.join(tmpDir, "bundle.js"), "--compile", "--outfile", outfile];
+  if (target) compileArgs.push(`--target=${target}`);
+  const compile = Bun.spawn(compileArgs, {
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  const exitCode = await compile.exited;
+  if (exitCode !== 0) process.exit(exitCode);
+} finally {
+  await fs.rm(tmpDir, { recursive: true, force: true });
 }
 
 console.log(`binario gerado: ${outfile}`);
