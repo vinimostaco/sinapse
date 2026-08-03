@@ -1,9 +1,11 @@
 import { sha256 } from "../../core/hash.js";
+import { asNoteStatus } from "../types.js";
 import type {
   ConflictNote,
   GeneratedNoteInput,
   NoteStatus,
   ReconcileOutcome,
+  StoredNote,
   VaultBackend,
 } from "../types.js";
 import {
@@ -149,6 +151,36 @@ export class NotionVaultBackend implements VaultBackend {
     const page = await this.findPage(relPath);
     if (!page) return null;
     return blocksToMarkdown(await this.client.listChildren(page.id));
+  }
+
+  async readNote(relPath: string): Promise<StoredNote | null> {
+    const page = await this.findPage(relPath);
+    if (!page) return null;
+
+    const children = await this.client.listChildren(page.id);
+    const isToggle = (b: any, title: string) =>
+      b.type === "toggle" && richTextToPlain(b.toggle?.rich_text) === title;
+
+    const generated = children.find((b: any) => isToggle(b, GENERATED_TITLE));
+    // Everything outside the two Sinapse toggles is the user's. Notion has no
+    // delimited user region to read — the page itself is the region, minus what
+    // Sinapse owns.
+    const userBlocks = children.filter(
+      (b: any) => !isToggle(b, GENERATED_TITLE) && !isToggle(b, PROPOSED_TITLE),
+    );
+    const userNotes = blocksToMarkdown(userBlocks).trim();
+
+    return {
+      relPath,
+      title: plainProp(page, PROP.title) ?? relPath,
+      generated: generated
+        ? blocksToMarkdown(await this.client.listChildren(generated.id)).trim()
+        : "",
+      userNotes: userNotes === "" ? null : userNotes,
+      status: asNoteStatus(plainProp(page, PROP.status)),
+      generatedAt: page.properties?.[PROP.generatedAt]?.date?.start ?? null,
+      generatedBy: plainProp(page, PROP.generatedBy),
+    };
   }
 
   async writeNote(
