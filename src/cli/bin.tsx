@@ -128,6 +128,9 @@ async function handleProjectsMcp(
 
 async function handleMcp(sub: string | undefined, rest: string[]): Promise<void> {
   switch (sub) {
+    // No subcommand: the client spawns `sinapse mcp` and speaks the protocol.
+    case undefined:
+      return (await import("../mcp/server.js")).runMcpServer();
     case "setup":
       return mcpSetup(rest);
     case "status":

@@ -237,9 +237,30 @@ contexto, e é exatamente o conteúdo que a spec já classificou como re-derivá
   que nenhum teste exercitava de fato. O fake foi corrigido para etiquetar as propriedades
   como a API real faz; a suíte inteira continua passando, o que confirma que o ramo
   desmascarado já se comportava certo.
-- **Servidor MCP — NÃO INICIADA**, com o risco de dependência já eliminado: o SDK foi
-  verificado no binário compilado (ver "Transporte e dependência"), então as ferramentas
-  podem ser escritas sem a chance de a decisão de dependência ser reaberta no fim.
+- **Servidor MCP, cinco ferramentas — IMPLEMENTADA**: `src/mcp/server.ts` (registro e
+  ciclo de vida), `src/mcp/data.ts` (as formas servidas). `sinapse mcp` sem subcomando é o
+  servidor; o import é dinâmico para o SDK não entrar no caminho de nenhum outro comando.
+
+  Correção de uma decisão anterior do plano: as ferramentas devolvem **JSON estruturado**, e
+  as relações **não** reusam `buildRelationsBody`. Aquela função renderiza `[[wikilinks]]`
+  para caminhos do vault — corretos dentro do Obsidian, referências mortas para um agente
+  dentro de um repositório, que é exatamente o motivo pelo qual o export já descarta a lista
+  de módulos. `data.ts` monta as views (`relationsFor` com direção e evidência) sem passar
+  por markdown.
+
+  Módulos saem de `loadProjectIndex`, não de `discoverModules`: uma chamada de ferramenta não
+  pode virar uma varredura de até 5000 arquivos, e o índice já lista exatamente os módulos que
+  têm nota.
+
+  Estado relido a cada requisição, como a seção acima exige — há teste que revoga com o
+  servidor no ar e confirma que a requisição seguinte já não vê o projeto.
+
+  Testes: `test/helpers.mcp.ts` conecta um `Client` real do SDK ao servidor real por
+  `InMemoryTransport`, então registro, validação de schema e dispatch são o mesmo caminho que
+  um cliente spawnado exercita. Além disso, o **binário compilado foi dirigido por stdio de
+  verdade**: handshake, `tools/list` com as cinco, `list_projects`, `get_project_relations` e
+  `get_project_overview` respondendo, `stderr` vazio (a disciplina de stdout se manteve) e
+  saída 0.
 - **Consentimento — IMPLEMENTADA**: a regra vive isolada em `src/mcp/consent.ts`
   (`exclusionReason`/`isExposed`/`exposedProjects`), fora da CLI, para ser testável sem
   console. `sinapse mcp setup|status|revoke` em `cli/commands/mcp.ts`, `projects mcp
