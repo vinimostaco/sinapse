@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { AiEngineAdapter, AnalysisResult } from "../adapters/types.js";
 import type { VaultBackend } from "../vault/types.js";
-import { renderAnalysisMarkdown, renderRulesSection } from "../vault/templates.js";
+import { MODULES_HEADING, renderAnalysisMarkdown, renderRulesSection } from "../vault/templates.js";
 import { computeSourceFingerprint } from "./fingerprint.js";
 import { gatherProjectContext } from "./gatherContext.js";
 import { sha256 } from "./hash.js";
@@ -22,6 +22,9 @@ export const MODULE_PROMPT = [
   "No campo 'links', liste os caminhos de diretorio de outros modulos dos quais este depende (ex: src/db).",
 ].join(" ");
 
+/** Hash of "this project declares no rules" — the state every pre-003 index was in. */
+const NO_RULES_HASH = sha256("");
+
 export type AnalyzeOutcome =
   | { kind: "skipped"; reason: "unchanged" | "empty" }
   | {
@@ -29,10 +32,16 @@ export type AnalyzeOutcome =
       status: string;
       wrote: boolean;
       relPath: string;
-      /** Module notes actually re-analyzed in this pass. */
+      /**
+       * Module notes actually rewritten in this pass — successes only.
+       * Used to report attempts, which made a pass where every module failed
+       * read exactly like one where every module worked.
+       */
       modulesAnalyzed: number;
       modulesTotal: number;
       modulesDropped: string[];
+      /** Modules whose analysis threw; they stay stale for the next pass. */
+      modulesFailed: string[];
       /** True when the project has more files than the fingerprint budget covers. */
       sourceTruncated: boolean;
     };
@@ -118,7 +127,15 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   // they gate projectStale but never staleModules — a rules-only edit must not
   // re-bill every module.
   const rulesHash = sha256((project.rules ?? []).join("\n"));
-  const projectStale = opts.force || index.sourceHash !== sourceHash || index.rulesHash !== rulesHash;
+  /**
+   * An index written before rules existed (spec 003) carries no `rulesHash`.
+   * It predates the feature, so the project had no rules at the time — which is
+   * exactly what the hash of an empty rule list means. Comparing `undefined`
+   * against that hash instead marked every pre-003 project stale and re-billed
+   * its hub on every single scan, forever, with nothing having changed.
+   */
+  const storedRulesHash = index.rulesHash ?? NO_RULES_HASH;
+  const projectStale = opts.force || index.sourceHash !== sourceHash || storedRulesHash !== rulesHash;
 
   if (!projectStale && staleModules.length === 0 && (await vault.readNoteRaw(relPath)) !== null) {
     return { kind: "skipped", reason: "unchanged" };
@@ -130,6 +147,24 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   }
 
   const nextModules = { ...index.modules };
+  const modulesFailed: string[] = [];
+
+  /**
+   * Records module progress without claiming the project is up to date.
+   *
+   * `sourceHash` and `rulesHash` keep their old values on purpose: they gate the
+   * hub, which has not run yet. Writing the new ones here would make the next
+   * scan believe the whole project was analysed and skip the hub forever.
+   */
+  const persistModuleProgress = () =>
+    saveProjectIndex(project.id, {
+      schemaVersion: 2,
+      sourceHash: index.sourceHash,
+      lastAnalyzedAt: index.lastAnalyzedAt,
+      modules: nextModules,
+      rulesHash: index.rulesHash,
+    });
+
   const invoke = (prompt: string, files: Array<{ path: string; content: string }>) =>
     adapter.invoke(prompt, {
       projectName: project.name,
@@ -150,6 +185,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
       // One bad module must not abort the whole project; the others and the hub
       // still get updated, and this module stays stale for the next pass.
       console.error(`  modulo ${mod.label}: ${(err as Error).message}`);
+      modulesFailed.push(mod.label);
       continue;
     }
 
@@ -176,6 +212,11 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     );
 
     nextModules[mod.slug] = mod.hash;
+    // Saved now, not at the end of the project. The note is already written and
+    // the call already billed, so losing the record of it means paying for the
+    // same analysis again — which is exactly what happened when the hub call
+    // failed after twelve modules had succeeded.
+    await persistModuleProgress();
   }
 
   // --- project hub ---
@@ -194,7 +235,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   const rulesSection = renderRulesSection(rules);
   const moduleList =
     modules.length > 0
-      ? `### Modulos\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
+      ? `${MODULES_HEADING}\n\n${modules.map((m) => `- ${moduleWikilink(project, m)}`).join("\n")}`
       : "";
   const droppedNote =
     dropped.length > 0
@@ -230,9 +271,10 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     status: outcome.status,
     wrote: outcome.wrote,
     relPath: outcome.relPath,
-    modulesAnalyzed: staleModules.length,
+    modulesAnalyzed: staleModules.length - modulesFailed.length,
     modulesTotal: modules.length,
     modulesDropped: dropped,
+    modulesFailed,
     sourceTruncated: fingerprint.truncated,
   };
 }

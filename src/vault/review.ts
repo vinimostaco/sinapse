@@ -23,7 +23,8 @@ export interface ConflictNote {
   proposed: string;
 }
 
-async function* walkMarkdown(dir: string, base = dir): AsyncGenerator<string> {
+/** Exported for the search sweep, which needs the same enumeration listConflicts uses. */
+export async function* walkMarkdown(dir: string, base = dir): AsyncGenerator<string> {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });

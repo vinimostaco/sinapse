@@ -1,9 +1,14 @@
 import { sha256 } from "../../core/hash.js";
+import { asNoteStatus } from "../types.js";
+import { DEFAULT_SEARCH_LIMIT, firstHit } from "../search.js";
 import type {
   ConflictNote,
   GeneratedNoteInput,
+  NoteSearchHit,
+  NoteSearchResult,
   NoteStatus,
   ReconcileOutcome,
+  StoredNote,
   VaultBackend,
 } from "../types.js";
 import {
@@ -17,6 +22,11 @@ import {
 import { NotionClient, NotionApiError, notionTokenFromEnv } from "./client.js";
 
 const DATABASE_TITLE = "Sinapse";
+/**
+ * Notes whose body the search will fetch before giving up. At ~3 requests per
+ * second this is already ~15s in the worst case — past what a client waits.
+ */
+const NOTION_SEARCH_MAX_NOTES = 40;
 /** Toggle titles double as the region delimiters — Notion has no HTML comments. */
 export const GENERATED_TITLE = "Gerado pelo Sinapse";
 export const PROPOSED_TITLE = "Atualizacao proposta pelo Sinapse (revisar)";
@@ -149,6 +159,78 @@ export class NotionVaultBackend implements VaultBackend {
     const page = await this.findPage(relPath);
     if (!page) return null;
     return blocksToMarkdown(await this.client.listChildren(page.id));
+  }
+
+  async readNote(relPath: string): Promise<StoredNote | null> {
+    const page = await this.findPage(relPath);
+    if (!page) return null;
+
+    const children = await this.client.listChildren(page.id);
+    const isToggle = (b: any, title: string) =>
+      b.type === "toggle" && richTextToPlain(b.toggle?.rich_text) === title;
+
+    const generated = children.find((b: any) => isToggle(b, GENERATED_TITLE));
+    // Everything outside the two Sinapse toggles is the user's. Notion has no
+    // delimited user region to read — the page itself is the region, minus what
+    // Sinapse owns.
+    const userBlocks = children.filter(
+      (b: any) => !isToggle(b, GENERATED_TITLE) && !isToggle(b, PROPOSED_TITLE),
+    );
+    const userNotes = blocksToMarkdown(userBlocks).trim();
+
+    return {
+      relPath,
+      title: plainProp(page, PROP.title) ?? relPath,
+      generated: generated
+        ? blocksToMarkdown(await this.client.listChildren(generated.id)).trim()
+        : "",
+      userNotes: userNotes === "" ? null : userNotes,
+      status: asNoteStatus(plainProp(page, PROP.status)),
+      generatedAt: page.properties?.[PROP.generatedAt]?.date?.start ?? null,
+      generatedBy: plainProp(page, PROP.generatedBy),
+    };
+  }
+
+  /**
+   * Sweeps the database rows, reading each page's blocks to match on body text.
+   *
+   * Capped by default, unlike the Obsidian sweep: listing rows is one paginated
+   * query, but the body of each note is another paced request (~3/s), so a vault
+   * with 200 notes would take over a minute and the client would give up first.
+   * Cutting the sweep is the right call; hiding that it was cut is not, which is
+   * why `truncated` is part of the result.
+   */
+  async searchNotes(
+    query: string,
+    opts: { limit?: number; maxNotes?: number } = {},
+  ): Promise<NoteSearchResult> {
+    const limit = opts.limit ?? DEFAULT_SEARCH_LIMIT;
+    const maxNotes = opts.maxNotes ?? NOTION_SEARCH_MAX_NOTES;
+
+    const rows = await this.client.queryDatabase(this.requireDatabase(), {});
+    const hits: NoteSearchHit[] = [];
+    let scanned = 0;
+    let truncated = rows.length > maxNotes;
+
+    for (const row of rows.slice(0, maxNotes)) {
+      scanned++;
+      const relPath = plainProp(row, PROP.path);
+      if (!relPath) continue;
+
+      const note = await this.readNote(relPath);
+      if (!note) continue;
+
+      const hit = firstHit(note, query);
+      if (!hit) continue;
+
+      hits.push(hit);
+      if (hits.length >= limit) {
+        truncated = true;
+        break;
+      }
+    }
+
+    return { hits, scanned, truncated };
   }
 
   async writeNote(

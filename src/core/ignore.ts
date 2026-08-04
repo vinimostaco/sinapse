@@ -94,6 +94,51 @@ async function readPatterns(filePath: string): Promise<string[]> {
   }
 }
 
+/**
+ * Directories of linked git worktrees checked out inside this project.
+ *
+ * A worktree is another checkout of the same repository, so walking into one
+ * analyses the same code again — once per worktree. On a repo with 42 of them
+ * that filled every module slot with duplicates and left the real `src/` and
+ * `server/` unanalysed, while any commit in any worktree changed the project
+ * fingerprint and triggered a fresh (billed) analysis.
+ *
+ * `scanner.ts` already skips worktrees during project *discovery*; this is the
+ * same fact applied to walking files inside a project.
+ *
+ * Read from `.git/worktrees/<name>/gitdir`, which git maintains: one readdir
+ * plus a small read per worktree, instead of walking the tree to find them.
+ * Worktrees living outside the project (the common case) simply never match.
+ */
+async function linkedWorktreeDirs(projectPath: string): Promise<string[]> {
+  const registry = path.join(projectPath, ".git", "worktrees");
+  let names: string[];
+  try {
+    names = await fs.readdir(registry);
+  } catch {
+    return []; // no worktrees, or `.git` is a file — this project is one itself
+  }
+
+  const dirs = await Promise.all(
+    names.map(async (name) => {
+      try {
+        // Points at the worktree's own `.git` file; its parent is the checkout.
+        const gitdir = (await fs.readFile(path.join(registry, name, "gitdir"), "utf8")).trim();
+        return gitdir ? path.dirname(gitdir) : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return dirs.filter((d): d is string => d !== null);
+}
+
+/** True when `rel` is `base` itself or sits inside it. */
+function isAtOrUnder(rel: string, base: string): boolean {
+  return rel === base || rel.startsWith(`${base}/`);
+}
+
 export type IgnoreMatcher = (absPath: string, isDirectory: boolean) => boolean;
 
 export async function createIgnoreMatcher(projectPath: string): Promise<IgnoreMatcher> {
@@ -104,12 +149,24 @@ export async function createIgnoreMatcher(projectPath: string): Promise<IgnoreMa
 
   const rules = patterns.map(compile).filter((r): r is Rule => r !== null);
 
+  // Resolved once, here, because the matcher itself is synchronous and cannot
+  // stat the filesystem per path.
+  const worktrees = (await linkedWorktreeDirs(projectPath)).map(
+    (dir) => path.relative(projectPath, dir).split(path.sep).join("/"),
+  );
+
   return (absPath: string, isDirectory: boolean): boolean => {
     const rel = path.relative(projectPath, absPath).split(path.sep).join("/");
     if (!rel || rel.startsWith("..")) return false;
 
     const segments = rel.split("/");
     if (segments.some((s) => DEFAULT_IGNORE_DIRS.has(s))) return true;
+    // The worktree directory itself and everything under it. Compared on path
+    // segments, not as a string prefix, so a sibling named `worktree-old`
+    // beside `worktree` is not swept up with it.
+    if (worktrees.some((wt) => wt !== "" && !wt.startsWith("..") && isAtOrUnder(rel, wt))) {
+      return true;
+    }
     // Only well-known dot directories are hardcoded. Ignoring every dotted
     // segment meant .github/workflows, .config/ and any dotfiles repo were
     // invisible to the watcher — for some projects, that is the whole project.

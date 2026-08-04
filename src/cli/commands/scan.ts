@@ -72,6 +72,14 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
       console.log(
         `  modulos: ${outcome.modulesAnalyzed} analisado(s) de ${outcome.modulesTotal}`,
       );
+      if (outcome.modulesFailed.length > 0) {
+        // A failure that only shows as a smaller number reads like "nothing to
+        // do here" — the one reading the output has to see it went wrong.
+        console.error(
+          `  ${outcome.modulesFailed.length} modulo(s) falharam e seguem desatualizados: ${outcome.modulesFailed.join(", ")}`,
+        );
+        process.exitCode = 1;
+      }
       if (outcome.modulesDropped.length > 0) {
         // Never let a cap silently reduce coverage.
         console.log(`  fora do limite: ${outcome.modulesDropped.join(", ")}`);
@@ -83,6 +91,9 @@ export async function runScan(opts: { force?: boolean } = {}): Promise<void> {
       }
     } catch (err) {
       console.error(`  Erro ao analisar ${project.name}: ${(err as Error).message}`);
+      // The scan used to exit 0 with a project having failed outright, so
+      // nothing scripting around it could tell a good run from a bad one.
+      process.exitCode = 1;
     }
   }
 

@@ -3,7 +3,9 @@ import { discoverProjects } from "../../core/scanner.js";
 import { loadConfig, loadProjects, saveProjects } from "../../core/config.js";
 import { expandUserPath } from "../../core/paths.js";
 import { projectIdFor } from "../../core/projectId.js";
+import { findProject, selectProjects } from "../../core/resolveProject.js";
 import type { ProjectRecord } from "../../core/types.js";
+import { mcpConsentGiven } from "../../mcp/consent.js";
 
 async function requireConfig() {
   const config = await loadConfig();
@@ -119,10 +121,7 @@ export async function projectsConsent(nameOrPath: string | undefined): Promise<v
     return;
   }
 
-  const target = nameOrPath ? expandUserPath(nameOrPath) : null;
-  const selected = nameOrPath
-    ? projects.filter((p) => p.name === nameOrPath || p.path === target)
-    : projects;
+  const selected = selectProjects(projects, nameOrPath);
 
   if (selected.length === 0) {
     console.error(`Projeto nao encontrado: ${nameOrPath}`);
@@ -142,8 +141,7 @@ export async function projectsRevoke(nameOrPath: string | undefined): Promise<vo
     return;
   }
   const projects = await loadProjects();
-  const target = expandUserPath(nameOrPath);
-  const selected = projects.filter((p) => p.name === nameOrPath || p.path === target);
+  const selected = selectProjects(projects, nameOrPath);
   if (selected.length === 0) {
     console.error(`Projeto nao encontrado: ${nameOrPath}`);
     process.exitCode = 1;
@@ -154,9 +152,52 @@ export async function projectsRevoke(nameOrPath: string | undefined): Promise<vo
   console.log(`Consentimento revogado: ${nameOrPath}. Nenhum codigo dele sera enviado a IA.`);
 }
 
-function findOneProject(projects: ProjectRecord[], nameOrPath: string): ProjectRecord | null {
-  const target = expandUserPath(nameOrPath);
-  return projects.find((p) => p.name === nameOrPath || p.path === target) ?? null;
+/**
+ * Adds or removes a project from what the MCP server serves.
+ *
+ * A separate axis from `consent`/`revoke`: that one is about sending code to an
+ * AI engine, this one about serving already-generated notes to a connected
+ * client. Denying here never touches the code consent, and vice versa.
+ */
+async function setMcpShared(nameOrPath: string | undefined, shared: boolean): Promise<void> {
+  const verb = shared ? "allow" : "deny";
+  if (!nameOrPath) {
+    console.error(`Uso: sinapse projects mcp ${verb} <nome|caminho>`);
+    process.exitCode = 1;
+    return;
+  }
+  const projects = await loadProjects();
+  const project = findProject(projects, nameOrPath);
+  if (!project) {
+    console.error(`Projeto nao encontrado: ${nameOrPath}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  project.mcpShared = shared;
+  await saveProjects(projects);
+
+  if (!shared) {
+    console.log(`${project.name} nao sera mais servido pelo MCP.`);
+    return;
+  }
+  console.log(`${project.name} volta a ser servido pelo MCP.`);
+  // Saying "allowed" without this would overstate it: the global consent and
+  // the code consent are both still gates in front of this flag.
+  const config = await loadConfig();
+  if (config && !mcpConsentGiven(config)) {
+    console.log("Falta o consentimento geral — rode `sinapse mcp setup`.");
+  } else if (project.consented !== true) {
+    console.log(`Falta o consentimento de codigo — rode \`sinapse projects consent ${project.name}\`.`);
+  }
+}
+
+export function projectsMcpAllow(nameOrPath: string | undefined): Promise<void> {
+  return setMcpShared(nameOrPath, true);
+}
+
+export function projectsMcpDeny(nameOrPath: string | undefined): Promise<void> {
+  return setMcpShared(nameOrPath, false);
 }
 
 /**
@@ -173,7 +214,7 @@ export async function projectsRulesList(nameOrPath: string | undefined): Promise
     return;
   }
   const projects = await loadProjects();
-  const project = findOneProject(projects, nameOrPath);
+  const project = findProject(projects, nameOrPath);
   if (!project) {
     console.error(`Projeto nao encontrado: ${nameOrPath}`);
     process.exitCode = 1;
@@ -197,7 +238,7 @@ export async function projectsRulesAdd(
     return;
   }
   const projects = await loadProjects();
-  const project = findOneProject(projects, nameOrPath);
+  const project = findProject(projects, nameOrPath);
   if (!project) {
     console.error(`Projeto nao encontrado: ${nameOrPath}`);
     process.exitCode = 1;
@@ -221,7 +262,7 @@ export async function projectsRulesRemove(
     return;
   }
   const projects = await loadProjects();
-  const project = findOneProject(projects, nameOrPath);
+  const project = findProject(projects, nameOrPath);
   if (!project) {
     console.error(`Projeto nao encontrado: ${nameOrPath}`);
     process.exitCode = 1;

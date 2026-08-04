@@ -203,3 +203,77 @@ describe("descoberta de projetos", () => {
     expect(found.length).toBe(1);
   });
 });
+
+describe("linked git worktrees", () => {
+  /**
+   * Builds a project with N linked worktrees checked out inside it, registered
+   * the way git does: `.git/worktrees/<nome>/gitdir` pointing at the worktree's
+   * own `.git` file.
+   */
+  async function projectWithWorktrees(names: string[], where = ".claude/worktrees") {
+    const fsp = await import("node:fs/promises");
+    const nodePath = await import("node:path");
+    const root = await tmpDir("wt-ignore");
+
+    await fsp.mkdir(nodePath.join(root, ".git", "worktrees"), { recursive: true });
+    await fsp.writeFile(nodePath.join(root, "package.json"), '{"name":"principal"}');
+    await fsp.mkdir(nodePath.join(root, "src"), { recursive: true });
+
+    for (const name of names) {
+      const dir = nodePath.join(root, where, name);
+      await fsp.mkdir(nodePath.join(dir, "src"), { recursive: true });
+      await fsp.writeFile(nodePath.join(dir, ".git"), `gitdir: ${root}/.git/worktrees/${name}\n`);
+      await fsp.mkdir(nodePath.join(root, ".git", "worktrees", name), { recursive: true });
+      await fsp.writeFile(
+        nodePath.join(root, ".git", "worktrees", name, "gitdir"),
+        `${dir}/.git\n`,
+      );
+    }
+
+    const { createIgnoreMatcher } = await import("../src/core/ignore.js");
+    const matcher = await createIgnoreMatcher(root);
+    return {
+      root,
+      ignored: (rel: string, isDir = false) => matcher(nodePath.join(root, rel), isDir),
+    };
+  }
+
+  test("a worktree e tudo dentro dela sao ignorados", async () => {
+    // Uma worktree e outro checkout do MESMO repositorio: descer nela analisa o
+    // codigo de novo, uma vez por worktree. Num repo com 42 delas isso encheu
+    // todos os slots de modulo com duplicatas e deixou o src/ real de fora.
+    const { ignored } = await projectWithWorktrees(["feature-a"]);
+
+    expect(ignored(".claude/worktrees/feature-a", true)).toBe(true);
+    expect(ignored(".claude/worktrees/feature-a/src/app.ts")).toBe(true);
+  });
+
+  test("o codigo do checkout principal continua visivel", async () => {
+    const { ignored } = await projectWithWorktrees(["feature-a"]);
+
+    expect(ignored("src/app.ts")).toBe(false);
+    expect(ignored("package.json")).toBe(false);
+  });
+
+  test("irmao com nome parecido nao e varrido junto", async () => {
+    // Comparado por segmento de caminho, nao por prefixo de string: senao
+    // `worktrees/feature-a-antigo` cairia junto com `worktrees/feature-a`.
+    const { ignored } = await projectWithWorktrees(["feature-a"]);
+
+    expect(ignored(".claude/worktrees/feature-a-antigo/src/app.ts")).toBe(false);
+  });
+
+  test("worktree fora do projeto nao afeta nada", async () => {
+    // O caso comum: `git worktree add ../outra-pasta`. O caminho relativo sai
+    // do projeto e nao pode virar uma regra que ignora coisa de dentro.
+    const { ignored } = await projectWithWorktrees(["fora"], "../vizinho");
+
+    expect(ignored("src/app.ts")).toBe(false);
+    expect(ignored("package.json")).toBe(false);
+  });
+
+  test("projeto sem worktree nenhuma segue normal", async () => {
+    const { ignored } = await projectWithWorktrees([]);
+    expect(ignored("src/app.ts")).toBe(false);
+  });
+});
