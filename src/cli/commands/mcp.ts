@@ -2,6 +2,7 @@ import readline from "node:readline/promises";
 import { loadConfig, loadProjects, saveConfig } from "../../core/config.js";
 import type { ProjectRecord, SinapseConfig } from "../../core/types.js";
 import { CONSENT_DISCLOSURE, exclusionReason, mcpConsentGiven } from "../../mcp/consent.js";
+import { registrationCommand, requiredEnv } from "../../mcp/env.js";
 
 async function requireConfig(): Promise<SinapseConfig | null> {
   const config = await loadConfig();
@@ -68,7 +69,9 @@ export async function mcpSetup(args: string[]): Promise<void> {
 
   if (mcpConsentGiven(config)) {
     console.log(`Consentimento ja registrado em ${config.mcp!.consentedAt}.`);
-    console.log("Para revogar tudo, rode `sinapse mcp revoke`.");
+    console.log("Para revogar tudo, rode `sinapse mcp revoke`. Para registrar o servidor:");
+    console.log("");
+    printRegistration(config);
     return;
   }
 
@@ -92,7 +95,28 @@ export async function mcpSetup(args: string[]): Promise<void> {
   config.mcp = { consentedAt: new Date().toISOString() };
   await saveConfig(config);
   console.log("Autorizado. Registre o servidor no seu cliente:");
-  console.log("  claude mcp add sinapse -- <caminho-do-binario> mcp");
+  console.log("");
+  printRegistration(config);
+}
+
+/**
+ * The registration line, plus whatever environment has to travel with it.
+ *
+ * Printed instead of just naming the command because the variables are the part
+ * people miss: the client spawns the server without sourcing a shell profile,
+ * so anything exported in `.zshrc` is simply absent.
+ */
+function printRegistration(config: SinapseConfig): void {
+  const required = requiredEnv(config);
+  console.log(`  ${registrationCommand(required)}`);
+
+  if (required.length === 0) return;
+  console.log("");
+  console.log("Substitua os valores entre <> — o cliente nao le seu shell, entao essas");
+  console.log("variaveis precisam ser passadas no registro:");
+  for (const r of required) {
+    console.log(`  ${r.name} — ${r.why}${r.present ? "" : "  [nao definida no seu shell agora]"}`);
+  }
 }
 
 export async function mcpStatus(): Promise<void> {
@@ -111,6 +135,14 @@ export async function mcpStatus(): Promise<void> {
   }
   console.log("");
   for (const p of projects) console.log(`  ${p.name} — ${describe(config, p)}`);
+
+  // Only meaningful once something would actually be served.
+  if (!mcpConsentGiven(config)) return;
+  const missing = requiredEnv(config).filter((r) => !r.present);
+  if (missing.length === 0) return;
+  console.log("");
+  console.log("Variaveis que o cliente precisa passar ao servidor e que nao estao no seu shell:");
+  for (const r of missing) console.log(`  ${r.name} — ${r.why}`);
 }
 
 /**
