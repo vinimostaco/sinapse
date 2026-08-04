@@ -29,10 +29,16 @@ export type AnalyzeOutcome =
       status: string;
       wrote: boolean;
       relPath: string;
-      /** Module notes actually re-analyzed in this pass. */
+      /**
+       * Module notes actually rewritten in this pass — successes only.
+       * Used to report attempts, which made a pass where every module failed
+       * read exactly like one where every module worked.
+       */
       modulesAnalyzed: number;
       modulesTotal: number;
       modulesDropped: string[];
+      /** Modules whose analysis threw; they stay stale for the next pass. */
+      modulesFailed: string[];
       /** True when the project has more files than the fingerprint budget covers. */
       sourceTruncated: boolean;
     };
@@ -130,6 +136,24 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   }
 
   const nextModules = { ...index.modules };
+  const modulesFailed: string[] = [];
+
+  /**
+   * Records module progress without claiming the project is up to date.
+   *
+   * `sourceHash` and `rulesHash` keep their old values on purpose: they gate the
+   * hub, which has not run yet. Writing the new ones here would make the next
+   * scan believe the whole project was analysed and skip the hub forever.
+   */
+  const persistModuleProgress = () =>
+    saveProjectIndex(project.id, {
+      schemaVersion: 2,
+      sourceHash: index.sourceHash,
+      lastAnalyzedAt: index.lastAnalyzedAt,
+      modules: nextModules,
+      rulesHash: index.rulesHash,
+    });
+
   const invoke = (prompt: string, files: Array<{ path: string; content: string }>) =>
     adapter.invoke(prompt, {
       projectName: project.name,
@@ -150,6 +174,7 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
       // One bad module must not abort the whole project; the others and the hub
       // still get updated, and this module stays stale for the next pass.
       console.error(`  modulo ${mod.label}: ${(err as Error).message}`);
+      modulesFailed.push(mod.label);
       continue;
     }
 
@@ -176,6 +201,11 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     );
 
     nextModules[mod.slug] = mod.hash;
+    // Saved now, not at the end of the project. The note is already written and
+    // the call already billed, so losing the record of it means paying for the
+    // same analysis again — which is exactly what happened when the hub call
+    // failed after twelve modules had succeeded.
+    await persistModuleProgress();
   }
 
   // --- project hub ---
@@ -230,9 +260,10 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     status: outcome.status,
     wrote: outcome.wrote,
     relPath: outcome.relPath,
-    modulesAnalyzed: staleModules.length,
+    modulesAnalyzed: staleModules.length - modulesFailed.length,
     modulesTotal: modules.length,
     modulesDropped: dropped,
+    modulesFailed,
     sourceTruncated: fingerprint.truncated,
   };
 }
