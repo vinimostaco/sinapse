@@ -58,6 +58,29 @@ export interface StoredNote {
   generatedBy: string | null;
 }
 
+export interface NoteSearchHit {
+  relPath: string;
+  title: string;
+  status: NoteStatus | null;
+  generatedAt: string | null;
+  /** Text around the first match, for deciding whether to open the note. */
+  excerpt: string;
+  /** Whether the match is in Sinapse's text or in the user's own section. */
+  origem: "gerado" | "anotacao-do-usuario";
+}
+
+export interface NoteSearchResult {
+  hits: NoteSearchHit[];
+  /** Notes actually examined — not the vault total when the sweep was capped. */
+  scanned: number;
+  /**
+   * True when the sweep stopped before covering everything. Reported rather
+   * than swallowed: silent truncation reads as "nothing else matched", which
+   * is a different and much worse answer than "I did not finish looking".
+   */
+  truncated: boolean;
+}
+
 /** A note whose generated block was hand-edited while the source moved on. */
 export interface ConflictNote {
   /** Stable identifier of the note within the backend. */
@@ -78,6 +101,16 @@ export interface VaultBackend {
    * itself, which must see the file byte for byte).
    */
   readNote(relPath: string): Promise<StoredNote | null>;
+
+  /**
+   * Full-text sweep over the notes this backend holds.
+   *
+   * On the interface because cost differs by an order of magnitude per backend:
+   * a folder of markdown is a local walk, while Notion needs one paced request
+   * per note to see its body. Only the backend can decide where to stop, and
+   * `NoteSearchResult.truncated` is how it admits that it did.
+   */
+  searchNotes(query: string, opts?: { limit?: number; maxNotes?: number }): Promise<NoteSearchResult>;
   writeNote(
     input: GeneratedNoteInput,
     opts: { reconcileStrategy: "propose" | "auto" },

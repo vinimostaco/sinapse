@@ -5,6 +5,7 @@ import { projectNoteRelPath, moduleNoteRelPath } from "../core/analyzeProject.js
 import { loadConfig, loadProjects } from "../core/config.js";
 import { loadRelations } from "../core/relations/store.js";
 import type { ProjectRecord, SinapseConfig } from "../core/types.js";
+import { DEFAULT_SEARCH_LIMIT } from "../vault/search.js";
 import type { StoredNote } from "../vault/types.js";
 import { exposedProjects, mcpConsentGiven } from "./consent.js";
 import { moduleSlugs, projectSummaries, relationsFor, resolveForMcp } from "./data.js";
@@ -176,6 +177,50 @@ export function buildServer(): McpServer {
           anotacoesDoUsuario: note.userNotes,
         });
       }),
+  );
+
+  server.registerTool(
+    "search_notes",
+    {
+      title: "Buscar nas notas",
+      description:
+        "Busca texto em todas as notas do vault, atravessando projetos — util para perguntas do tipo 'quais dos meus projetos mencionam a tabela pagamentos?'. Ignora acentos e maiusculas. Diz de onde veio cada trecho: 'anotacao-do-usuario' vale mais que 'gerado', porque foi uma pessoa que escreveu.",
+      inputSchema: {
+        query: z.string().min(2).describe("texto a procurar"),
+        limit: z.number().int().min(1).max(50).optional().describe("maximo de resultados (padrao 20)"),
+      },
+    },
+    async ({ query, limit }) => {
+      const state = await live();
+      if (!state) return fail(NOT_CONFIGURED);
+      if (!mcpConsentGiven(state.config)) return fail(NOT_CONSENTED);
+
+      const want = limit ?? DEFAULT_SEARCH_LIMIT;
+      const vault = await getVault(state.config);
+      // Over-fetch: the exposure filter below runs after the backend applied its
+      // limit, so asking for exactly `want` would return nothing when the first
+      // page happens to be all notes from projects the user pulled out.
+      const result = await vault.searchNotes(query, { limit: Math.min(want * 4, 60) });
+
+      // Only notes under an exposed project's folder. The cross-project
+      // relations note (`Sinapse/Relations/`) is excluded on purpose: it names
+      // every project, including denied ones, and `get_project_relations`
+      // already serves that per project with the right filtering.
+      const allowed = state.projects.map((p) => `Sinapse/${p.vaultSubpath}/`);
+      const visible = result.hits.filter((h) => allowed.some((prefix) => h.relPath.startsWith(prefix)));
+      const hits = visible.slice(0, want);
+      const incomplete = result.truncated || visible.length > hits.length;
+
+      return ok({
+        query,
+        hits,
+        notasVarridas: result.scanned,
+        buscaIncompleta: incomplete,
+        ...(incomplete
+          ? { aviso: "Ha mais resultados do que os devolvidos, ou a varredura parou antes de cobrir o vault inteiro." }
+          : {}),
+      });
+    },
   );
 
   return server;

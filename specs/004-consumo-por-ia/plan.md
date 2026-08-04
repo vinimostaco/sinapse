@@ -164,6 +164,27 @@ invalidação própria, e viola na prática o princípio 1 (o vault deixa de ser
 verdade sobre si mesmo). Se a latência do Notion se mostrar inaceitável na prática, isso volta
 como decisão consciente, não como atalho.
 
+**IMPLEMENTADA**: `searchNotes` no `VaultBackend`, com `vault/search.ts` guardando o que os
+dois backends compartilham (`matchExcerpt`, `firstHit`). Obsidian varre o disco sem teto —
+capar reportaria `truncated` numa busca que de fato cobriu tudo; Notion para em 40 notas,
+porque o corpo de cada uma é um request pago a ~3/s e 200 notas passariam de um minuto, muito
+além do que um cliente espera.
+
+Duas coisas que só apareceram escrevendo:
+
+- **Acento tinha que ser ignorado.** As notas são escritas em português por um modelo; casar
+  literalmente faria a busca falhar justo nas palavras que carregam sentido ("migração" vs
+  "migracao"). O dobramento é feito com um mapa caractere-a-caractere em vez de `NFD` de
+  propósito: `NFD` divide "ç" em dois code points e desloca todos os índices seguintes, o que
+  jogaria a janela do trecho no lugar errado.
+- **A ordem entre limite e filtro de exposição importa.** O backend aplica o limite antes de o
+  servidor filtrar por projeto exposto, então pedir exatamente N devolveria zero quando a
+  primeira página fosse toda de projetos retirados. O servidor pede com folga e corta depois.
+
+A nota de relações (`Sinapse/Relations/`) fica fora da busca de propósito: ela nomeia todos os
+projetos, inclusive os retirados, e `get_project_relations` já serve isso por projeto com o
+filtro certo.
+
 ## 3. Export para `CLAUDE.md` / `AGENTS.md`
 
 ### O mecanismo de região já existe e é reusável como está
@@ -300,6 +321,9 @@ contexto, e é exatamente o conteúdo que a spec já classificou como re-derivá
   o `CLAUDE.md` que já existia, segunda execução `unchanged` sem reescrever o arquivo,
   recusa com edição dentro da região, recusa com marcadores apagados (arquivo intacto nos
   dois), e `--force` recriando a seção sem perder o texto do usuário.
+- **`search_notes` — IMPLEMENTADA**: ver a seção "Busca sobre backend remoto". Contrato
+  asserido contra os dois backends no mesmo bloco (`test/vault.searchNotes.test.ts`), como o
+  `readNote` já faz.
 - **Validação com cliente real — NÃO INICIADA, e é o que de fato conta.** Mesma classe de
   lacuna já registrada para `launchd` e para os adapters `codex`/`github-copilot-cli`: teste
   unitário passando não é o mesmo que um cliente MCP real conversando com o servidor, e só o

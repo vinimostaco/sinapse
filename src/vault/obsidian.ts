@@ -4,12 +4,15 @@ import { writeFileAtomic } from "../core/atomicWrite.js";
 import { readSinapseMeta, splitNote } from "./noteFile.js";
 import { reconcileNote } from "./reconcile.js";
 import { extractRegion } from "./regions.js";
-import { acceptProposed, listConflicts, rejectProposed } from "./review.js";
+import { acceptProposed, listConflicts, rejectProposed, walkMarkdown } from "./review.js";
+import { DEFAULT_SEARCH_LIMIT, firstHit } from "./search.js";
 import { USER_REGION_PLACEHOLDER } from "./templates.js";
 import { asNoteStatus } from "./types.js";
 import type {
   ConflictNote,
   GeneratedNoteInput,
+  NoteSearchHit,
+  NoteSearchResult,
   ReconcileOutcome,
   StoredNote,
   VaultBackend,
@@ -65,6 +68,45 @@ export class ObsidianVaultBackend implements VaultBackend {
       generatedAt: asString(meta?.generated_at),
       generatedBy: asString(meta?.generated_by),
     };
+  }
+
+  /**
+   * Local walk over every `.md` in the vault. No cap by default: reading a
+   * folder of markdown is cheap, and capping would report `truncated` on a
+   * search that in fact covered everything.
+   */
+  async searchNotes(
+    query: string,
+    opts: { limit?: number; maxNotes?: number } = {},
+  ): Promise<NoteSearchResult> {
+    const limit = opts.limit ?? DEFAULT_SEARCH_LIMIT;
+    const hits: NoteSearchHit[] = [];
+    let scanned = 0;
+    let truncated = false;
+
+    for await (const relPath of walkMarkdown(this.vaultPath)) {
+      if (opts.maxNotes !== undefined && scanned >= opts.maxNotes) {
+        truncated = true;
+        break;
+      }
+      scanned++;
+
+      const note = await this.readNote(relPath);
+      if (!note) continue;
+
+      const hit = firstHit(note, query);
+      if (!hit) continue;
+
+      hits.push(hit);
+      // Stop at the limit, but say the sweep was cut short — the caller must be
+      // able to tell "these are all the matches" from "these are the first N".
+      if (hits.length >= limit) {
+        truncated = true;
+        break;
+      }
+    }
+
+    return { hits, scanned, truncated };
   }
 
   async writeNote(

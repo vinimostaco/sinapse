@@ -27,6 +27,9 @@ const NEGADO: ProjectRecord = {
   id: "proj2",
   name: "secreto",
   path: "/home/u/secreto",
+  // Precisa ser distinto: herdar o do PROJ faria as duas notas colidirem no
+  // mesmo caminho do vault, e uma sobrescreveria a outra.
+  vaultSubpath: "secreto",
   rules: ["Isso nao deveria vazar."],
   mcpShared: false,
 };
@@ -123,7 +126,7 @@ describe("servidor MCP", () => {
     resetVaultCache();
   });
 
-  test("expoe exatamente as cinco ferramentas da fase 1", async () => {
+  test("expoe exatamente as ferramentas previstas", async () => {
     await seed({ consent: true, vaultPath });
     const { tools } = await mcp.client.listTools();
 
@@ -133,7 +136,53 @@ describe("servidor MCP", () => {
       "get_project_relations",
       "get_project_rules",
       "list_projects",
+      "search_notes",
     ]);
+  });
+
+  test("busca atravessa projetos e diz de onde veio o trecho", async () => {
+    await seed({ consent: true, vaultPath });
+    await seedVault(vaultPath);
+    const out = await mcp.call("search_notes", { query: "camada de acesso" });
+
+    expect(out.hits).toHaveLength(1);
+    expect(out.hits[0].origem).toBe("gerado");
+    expect(out.hits[0].excerpt).toContain("Camada de acesso");
+    expect(out.buscaIncompleta).toBe(false);
+  });
+
+  test("busca ignora acento e caixa", async () => {
+    // As notas sao escritas em portugues por um modelo; casar literalmente
+    // faria a busca parecer quebrada justo nas palavras que carregam sentido.
+    await seed({ consent: true, vaultPath });
+    await seedVault(vaultPath);
+
+    expect((await mcp.call("search_notes", { query: "SERVIÇO" })).hits.length).toBeGreaterThan(0);
+  });
+
+  test("busca nao devolve nota de projeto nao exposto", async () => {
+    await seed({ consent: true, vaultPath });
+    await seedVault(vaultPath);
+    // Uma nota do projeto negado, com o mesmo termo da nota exposta.
+    const vault = new ObsidianVaultBackend(vaultPath);
+    await vault.writeNote(
+      {
+        relPath: projectNoteRelPath(NEGADO),
+        title: "secreto",
+        tags: [],
+        sourcePaths: [],
+        sourceHash: "s",
+        generatedBy: "t",
+        generatedAt: "2026-08-01T10:00:00.000Z",
+        generatedBody: "Servico HTTP secreto que ninguem deveria ver.",
+      },
+      { reconcileStrategy: "propose" },
+    );
+
+    const out = await mcp.call("search_notes", { query: "Servico HTTP" });
+
+    expect(JSON.stringify(out)).not.toContain("secreto");
+    expect(out.hits.every((h: any) => h.relPath.startsWith("Sinapse/proj/"))).toBe(true);
   });
 
   test("sem consentimento nao serve nada e diz o que fazer", async () => {
