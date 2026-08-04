@@ -14,14 +14,34 @@ async function requireConfig(): Promise<SinapseConfig | null> {
   return config;
 }
 
-function describe(config: SinapseConfig, project: ProjectRecord): string {
-  const reason = exclusionReason(config, project);
-  const detail: Record<string, string> = {
-    "sem-consentimento-global": "fora — consentimento de MCP nao dado",
-    "sem-consentimento-de-codigo": "fora — projeto sem consentimento (`sinapse projects consent`)",
-    removido: "fora — removido com `projects mcp deny`",
-  };
-  return reason === null ? "exposto" : detail[reason]!;
+/**
+ * Lists what is served, and summarises what is not.
+ *
+ * Printing every project with its path put the seven that matter inside a wall
+ * of thirty lines that all said the same thing. The ones held back by a missing
+ * code consent are a bulk state with a single fix, so they get a count; the ones
+ * the user pulled out by hand are individual decisions, so they get named.
+ */
+function printExposure(config: SinapseConfig, projects: ProjectRecord[]): void {
+  const exposed = projects.filter((p) => exclusionReason(config, p) === null);
+  const denied = projects.filter((p) => exclusionReason(config, p) === "removido");
+  const unconsented = projects.filter(
+    (p) => exclusionReason(config, p) === "sem-consentimento-de-codigo",
+  );
+
+  console.log(`Expostos (${exposed.length} de ${projects.length}):`);
+  if (exposed.length === 0) console.log("  (nenhum)");
+  const pad = Math.max(0, ...exposed.map((p) => p.name.length));
+  for (const p of exposed) console.log(`  ${p.name.padEnd(pad)}  ${p.path}`);
+
+  if (denied.length > 0) {
+    console.log(`\nRemovidos por voce (${denied.length}): ${denied.map((p) => p.name).join(", ")}`);
+    console.log("  devolva com `sinapse projects mcp allow <nome>`");
+  }
+  if (unconsented.length > 0) {
+    console.log(`\nFora por falta de consentimento de codigo: ${unconsented.length}`);
+    console.log("  libere um com `sinapse projects consent <nome>`");
+  }
 }
 
 async function confirm(question: string): Promise<boolean> {
@@ -60,11 +80,7 @@ export async function mcpSetup(args: string[]): Promise<void> {
   const withConsent: SinapseConfig = { ...config, mcp: { consentedAt: "preview" } };
   const wouldExpose = projects.filter((p) => exclusionReason(withConsent, p) === null);
 
-  console.log(`Projetos que passariam a ser expostos (${wouldExpose.length} de ${projects.length}):`);
-  for (const p of projects) {
-    console.log(`  ${p.name} — ${describe(withConsent, p)}`);
-    console.log(`    ${p.path}`);
-  }
+  printExposure(withConsent, projects);
   console.log("");
 
   if (mcpConsentGiven(config)) {
@@ -134,15 +150,14 @@ export async function mcpStatus(): Promise<void> {
     return;
   }
   console.log("");
-  for (const p of projects) console.log(`  ${p.name} — ${describe(config, p)}`);
+  printExposure(config, projects);
 
-  // Only meaningful once something would actually be served.
-  if (!mcpConsentGiven(config)) return;
-  const missing = requiredEnv(config).filter((r) => !r.present);
-  if (missing.length === 0) return;
+  // Printed here too: needing it was a reason to consent, so requiring consent
+  // to see it had the order backwards. Before the yes it is a preview of the
+  // command; after, it is the command.
   console.log("");
-  console.log("Variaveis que o cliente precisa passar ao servidor e que nao estao no seu shell:");
-  for (const r of missing) console.log(`  ${r.name} — ${r.why}`);
+  console.log("Para registrar o servidor no seu cliente:");
+  printRegistration(config);
 }
 
 /**
