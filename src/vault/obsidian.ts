@@ -18,6 +18,12 @@ import type {
   VaultBackend,
 } from "./types.js";
 
+/**
+ * Notes read concurrently during a search. Past ~16 the gain flattened on the
+ * 9p mount measured, and every open file descriptor is a real resource.
+ */
+const SEARCH_BATCH = 16;
+
 function asString(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
@@ -84,27 +90,37 @@ export class ObsidianVaultBackend implements VaultBackend {
     let scanned = 0;
     let truncated = false;
 
+    const paths: string[] = [];
     for await (const relPath of walkMarkdown(this.vaultPath)) {
-      if (opts.maxNotes !== undefined && scanned >= opts.maxNotes) {
+      if (opts.maxNotes !== undefined && paths.length >= opts.maxNotes) {
         truncated = true;
         break;
       }
-      scanned++;
+      paths.push(relPath);
+    }
 
-      const note = await this.readNote(relPath);
-      if (!note) continue;
+    // Read in batches rather than one at a time: the cost here is per-file
+    // latency, not CPU. On a vault sitting on a WSL `/mnt/c` mount (9p), 75
+    // notes took ~3s sequentially and ~0.5s in batches — and a vault that size
+    // is small. Batching helps on a native disk too, just less dramatically.
+    for (let i = 0; i < paths.length && hits.length < limit; i += SEARCH_BATCH) {
+      const batch = paths.slice(i, i + SEARCH_BATCH);
+      const notes = await Promise.all(batch.map((relPath) => this.readNote(relPath)));
+      scanned += batch.length;
 
-      const hit = firstHit(note, query);
-      if (!hit) continue;
-
-      hits.push(hit);
-      // Stop at the limit, but say the sweep was cut short — the caller must be
-      // able to tell "these are all the matches" from "these are the first N".
-      if (hits.length >= limit) {
-        truncated = true;
-        break;
+      for (const note of notes) {
+        if (!note) continue;
+        const hit = firstHit(note, query);
+        if (!hit) continue;
+        hits.push(hit);
       }
     }
+
+    // Two ways the answer can be partial: notes left unread, or matches found
+    // beyond the limit inside the last batch. Both mean "there may be more".
+    if (hits.length > limit) truncated = true;
+    if (hits.length >= limit && scanned < paths.length) truncated = true;
+    hits.length = Math.min(hits.length, limit);
 
     return { hits, scanned, truncated };
   }
