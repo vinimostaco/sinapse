@@ -22,6 +22,9 @@ export const MODULE_PROMPT = [
   "No campo 'links', liste os caminhos de diretorio de outros modulos dos quais este depende (ex: src/db).",
 ].join(" ");
 
+/** Hash of "this project declares no rules" — the state every pre-003 index was in. */
+const NO_RULES_HASH = sha256("");
+
 export type AnalyzeOutcome =
   | { kind: "skipped"; reason: "unchanged" | "empty" }
   | {
@@ -124,7 +127,15 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
   // they gate projectStale but never staleModules — a rules-only edit must not
   // re-bill every module.
   const rulesHash = sha256((project.rules ?? []).join("\n"));
-  const projectStale = opts.force || index.sourceHash !== sourceHash || index.rulesHash !== rulesHash;
+  /**
+   * An index written before rules existed (spec 003) carries no `rulesHash`.
+   * It predates the feature, so the project had no rules at the time — which is
+   * exactly what the hash of an empty rule list means. Comparing `undefined`
+   * against that hash instead marked every pre-003 project stale and re-billed
+   * its hub on every single scan, forever, with nothing having changed.
+   */
+  const storedRulesHash = index.rulesHash ?? NO_RULES_HASH;
+  const projectStale = opts.force || index.sourceHash !== sourceHash || storedRulesHash !== rulesHash;
 
   if (!projectStale && staleModules.length === 0 && (await vault.readNoteRaw(relPath)) !== null) {
     return { kind: "skipped", reason: "unchanged" };

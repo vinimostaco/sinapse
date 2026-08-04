@@ -149,3 +149,61 @@ describe("falha de modulo e reportada, nao mascarada", () => {
     expect(await vault.readNote(moduleNoteRelPath(record, "alpha"))).toBeNull();
   });
 });
+
+describe("indice anterior a spec 003 nao e falso-desatualizado", () => {
+  test("indice sem rulesHash e projeto sem regras: nao reanalisa", async () => {
+    // Indices escritos antes das regras existirem nao tem o campo. Comparar
+    // `undefined` com o hash de "nenhuma regra" marcava todo projeto pre-003
+    // como desatualizado e recobrava o hub em TODO scan, sem nada ter mudado.
+    const record = await makeProject();
+    const vault = await makeVault();
+    const adapter = adapterFailingOn(() => false);
+
+    await analyzeProject({ project: record, adapter, vault, reconcileStrategy: "propose" });
+
+    // Simula o indice antigo: mesmo conteudo, sem o campo.
+    const { loadProjectIndex: load, saveProjectIndex: save } = await import(
+      "../src/core/projectIndex.js"
+    );
+    const atual = await load(record.id);
+    const { rulesHash, ...semRulesHash } = atual;
+    await save(record.id, semRulesHash as typeof atual);
+
+    let chamadas = 0;
+    const contando = {
+      ...adapter,
+      async invoke() {
+        chamadas++;
+        return { summary: "ok", sections: [], links: [] };
+      },
+    };
+
+    const out = await analyzeProject({
+      project: record,
+      adapter: contando,
+      vault,
+      reconcileStrategy: "propose",
+    });
+
+    expect(out.kind).toBe("skipped");
+    expect(chamadas).toBe(0);
+  });
+
+  test("regra adicionada depois ainda dispara reanalise", async () => {
+    // O relaxamento acima nao pode cegar o caso real de mudanca de regra.
+    const record = await makeProject();
+    const vault = await makeVault();
+    const adapter = adapterFailingOn(() => false);
+    await analyzeProject({ project: record, adapter, vault, reconcileStrategy: "propose" });
+
+    const comRegra = { ...record, rules: ["Toda rota precisa de teste."] };
+    const out = await analyzeProject({
+      project: comRegra,
+      adapter,
+      vault,
+      reconcileStrategy: "propose",
+    });
+
+    expect(out.kind).toBe("written");
+  });
+});
