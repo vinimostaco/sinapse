@@ -20,6 +20,8 @@ import {
   projectsAdd,
   projectsConsent,
   projectsList,
+  projectsMcpAllow,
+  projectsMcpDeny,
   projectsRemove,
   projectsRevoke,
   projectsRulesAdd,
@@ -28,6 +30,7 @@ import {
 } from "./commands/projects.js";
 import { relationsList, relationsScan } from "./commands/relations.js";
 import { runExport } from "./commands/export.js";
+import { mcpRevoke, mcpSetup, mcpStatus } from "./commands/mcp.js";
 import { resolveEngineAdapter } from "../adapters/registry.js";
 import { loadConfig } from "../core/config.js";
 import { runDaemon } from "../daemon/server.js";
@@ -47,6 +50,13 @@ function printHelp(): void {
   sinapse projects rules list <nome>          Lista as regras principais do projeto
   sinapse projects rules add <nome> <regra>   Adiciona uma regra principal
   sinapse projects rules remove <nome> <n>    Remove a regra de indice n (ver 'rules list')
+
+  sinapse projects mcp allow <nome>   Volta a servir o projeto pelo MCP
+  sinapse projects mcp deny <nome>    Tira o projeto do servidor MCP
+
+  sinapse mcp setup [--yes]  Autoriza o servidor MCP a expor os projetos
+  sinapse mcp status         Mostra o consentimento e o que esta exposto
+  sinapse mcp revoke         Revoga o consentimento (nada mais e exposto)
 
   sinapse export <nome>      Escreve CLAUDE.md e AGENTS.md na raiz do projeto
     --path <dir>             Escolhe outro destino (lembrado nas proximas vezes)
@@ -91,8 +101,41 @@ async function handleProjects(sub: string | undefined, rest: string[]): Promise<
       return projectsRevoke(rest[0]);
     case "rules":
       return handleProjectsRules(rest[0], rest[1], rest[2]);
+    case "mcp":
+      return handleProjectsMcp(rest[0], rest[1]);
     default:
       console.error(`Subcomando desconhecido: sinapse projects ${sub ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+async function handleProjectsMcp(
+  action: string | undefined,
+  nameOrPath: string | undefined,
+): Promise<void> {
+  switch (action) {
+    case "allow":
+      return projectsMcpAllow(nameOrPath);
+    case "deny":
+      return projectsMcpDeny(nameOrPath);
+    default:
+      console.error(`Subcomando desconhecido: sinapse projects mcp ${action ?? ""}\n`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+async function handleMcp(sub: string | undefined, rest: string[]): Promise<void> {
+  switch (sub) {
+    case "setup":
+      return mcpSetup(rest);
+    case "status":
+      return mcpStatus();
+    case "revoke":
+      return mcpRevoke();
+    default:
+      console.error(`Subcomando desconhecido: sinapse mcp ${sub ?? ""}\n`);
       printHelp();
       process.exitCode = 1;
   }
@@ -213,6 +256,9 @@ async function main(): Promise<void> {
 
     case "export":
       return runExport(rest);
+
+    case "mcp":
+      return handleMcp(rest[0], rest.slice(1));
 
     case "review": {
       const config = await loadConfig();

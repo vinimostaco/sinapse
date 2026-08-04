@@ -70,11 +70,24 @@ diagnóstico corrompe o canal. Diagnóstico vai para stderr ou para o log em dis
 `daemon/log.ts` já implementa.
 
 Usar `@modelcontextprotocol/sdk` em vez de implementar JSON-RPC à mão: o protocolo evolui e
-reimplementá-lo é re-derivar uma especificação de terceiros sem ganho. **Não verificado nesta
-rodada**: se o SDK sobrevive a `bun build --compile`. O precedente do `yoga-layout` (WASM do
-Ink, ver `001-sinapse-core/research.md`) mostra que dependência que funciona em `bun run` pode
-quebrar no binário compilado. Isso é o primeiro passo da implementação, antes de escrever
-qualquer ferramenta — não uma descoberta para o fim.
+reimplementá-lo é re-derivar uma especificação de terceiros sem ganho.
+
+**Verificado** (SDK 1.30.0): sobrevive a `bun build --compile`. Compilar não bastava como
+evidência — o precedente do `yoga-layout` (WASM do Ink, ver `001-sinapse-core/research.md`) é
+justamente o de algo que compila e quebra em runtime —, então o binário compilado foi dirigido
+por um cliente falando JSON-RPC de verdade: handshake `initialize` (protocolo negociado em
+`2025-06-18`), `tools/list` devolvendo JSON Schema gerado do Zod, `tools/call` respondendo, e
+argumento de tipo errado virando `isError` em vez de derrubar o processo. `stderr` vazio e
+saída 0.
+
+**Custo de tamanho: desprezível.** O runtime do Bun sozinho já são 97,6 MB; o binário atual do
+Sinapse tem 99,0 MB e a sonda com o SDK, 98,6 MB. O SDK acrescenta ~1 MB — as dependências de
+servidor HTTP que ele declara (`express`, `hono`, `cors`, `jose`) não entram no bundle porque
+só `server/mcp.js` e `server/stdio.js` são importados.
+
+**Custo de dependências: 92 pacotes** num projeto que tinha 6 diretos. É a contrapartida de
+não reimplementar o protocolo, e vale registrar como escolha consciente em vez de descobrir
+depois. `zod` (4.4.3) entra junto e é o que descreve o schema de entrada de cada ferramenta.
 
 O servidor não depende do daemon: lê `~/.sinapse/` e o vault direto. Um usuário sem daemon
 instalado tem MCP funcionando; a contrapartida é que as notas ficam tão atuais quanto o
@@ -224,11 +237,32 @@ contexto, e é exatamente o conteúdo que a spec já classificou como re-derivá
   que nenhum teste exercitava de fato. O fake foi corrigido para etiquetar as propriedades
   como a API real faz; a suíte inteira continua passando, o que confirma que o ramo
   desmascarado já se comportava certo.
-- **Servidor MCP — NÃO INICIADA**: começa pela verificação de que o SDK sobrevive ao
-  `bun build --compile`; se não sobreviver, a decisão de dependência é reaberta antes de
-  qualquer ferramenta ser escrita.
-- **Consentimento (`mcp setup`, `projects mcp allow/deny`) — NÃO INICIADA**: pode ser feito em
-  paralelo ao servidor; é estado local, sem dependência do protocolo.
+- **Servidor MCP — NÃO INICIADA**, com o risco de dependência já eliminado: o SDK foi
+  verificado no binário compilado (ver "Transporte e dependência"), então as ferramentas
+  podem ser escritas sem a chance de a decisão de dependência ser reaberta no fim.
+- **Consentimento — IMPLEMENTADA**: a regra vive isolada em `src/mcp/consent.ts`
+  (`exclusionReason`/`isExposed`/`exposedProjects`), fora da CLI, para ser testável sem
+  console. `sinapse mcp setup|status|revoke` em `cli/commands/mcp.ts`, `projects mcp
+  allow|deny` em `cli/commands/projects.ts`, campos novos em `ProjectRecord.mcpShared` e
+  `SinapseConfig.mcp`.
+
+  Três decisões além do que o plano dizia:
+  - `exclusionReason` devolve **o motivo**, não um booleano. "Não exposto" sem causa é o tipo
+    de estado de privacidade que o usuário contorna ligando tudo de volta.
+  - `consented` virou **pré-requisito** de `mcpShared`: um projeto que o usuário nunca liberou
+    para análise também não deve ser servido. Mais restritivo do que a spec dizia ao pé da
+    letra, e na direção segura.
+  - `sinapse mcp revoke` não estava previsto. Sem ele, desligar tudo obrigaria a percorrer a
+    lista projeto por projeto — e o comando existe justamente para o momento em que a pessoa
+    quer desligar rápido.
+
+  Aproveitando: o resolvedor de projeto por nome-ou-caminho, que estava copiado em cinco
+  lugares (o helper existente era privado), virou `core/resolveProject.ts`. O servidor MCP
+  seria a sexta cópia.
+
+  Verificado com a CLI real: os três portões negando pelo motivo certo, `deny` e `allow`
+  alternando sem tocar em `consented`, `revoke` zerando tudo e preservando as escolhas por
+  projeto, e `setup` recusando em não-TTY sem `--yes`.
 - **Export — IMPLEMENTADA**: `src/export/contextFile.ts` (escrita reconciliada, a regra de
   quatro casos), `src/export/content.ts` (o que vai no arquivo) e `sinapse export` em
   `cli/commands/export.ts`. Estado novo em `ProjectRecord`: `exportPath` e `exportedHashes`.
