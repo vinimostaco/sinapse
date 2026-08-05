@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sinapse</title>
+<meta name="description" content="Cerebro persistente para IAs de codigo: escaneia projetos e mantem um vault Obsidian como fonte da verdade." />
+<style>
+  :root {
+    color-scheme: dark light;
+    --bg: #0b0e14;
+    --fg: #e6e9ef;
+    --muted: #8b93a7;
+    --accent: #7cc4ff;
+    --panel: #131720;
+    --border: #232838;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f7f8fa;
+      --fg: #14171f;
+      --muted: #5a6272;
+      --accent: #0969da;
+      --panel: #ffffff;
+      --border: #e2e5eb;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex;
+    min-height: 100vh;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  main { max-width: 640px; width: 100%; }
+  h1 {
+    font-size: 1.9rem;
+    margin: 0 0 8px;
+    letter-spacing: -0.02em;
+  }
+  p.tagline {
+    color: var(--muted);
+    margin: 0 0 32px;
+    line-height: 1.5;
+  }
+  .install {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    overflow-x: auto;
+  }
+  .install code {
+    color: var(--accent);
+    white-space: nowrap;
+    font-size: 0.95rem;
+  }
+  .install button {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--fg);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .install button:hover { border-color: var(--accent); color: var(--accent); }
+  .links {
+    margin-top: 24px;
+    display: flex;
+    gap: 20px;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  .links a { color: inherit; }
+  .links a:hover { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sinapse</h1>
+  <p class="tagline">Cerebro persistente para IAs de codigo: escaneia seus projetos e mantem<br>
+  um vault Obsidian como fonte da verdade, atualizado conforme o codigo muda.</p>
+
+  <div class="install">
+    <code id="cmd">curl -fsSL https://sinapse.pages.dev/install.sh | sh</code>
+    <button onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent); this.textContent='copiado'">copiar</button>
+  </div>
+
+  <div class="links">
+    <a href="https://github.com/vinimostaco/sinapse">GitHub</a>
+    <a href="https://github.com/vinimostaco/sinapse/releases">Releases</a>
+    <a href="https://github.com/vinimostaco/sinapse#uso">Documentacao</a>
+  </div>
+</main>
+</body>
+</html>
