@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Instala o binario mais recente do sinapse a partir dos GitHub Releases.
-# Uso: curl -fsSL https://sinapse.pages.dev/install.sh | sh
+# Uso: curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh
 set -eu
 
 REPO="vinimostaco/sinapse"
