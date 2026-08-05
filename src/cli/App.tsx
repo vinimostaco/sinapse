@@ -459,6 +459,7 @@ function renderStep(step: Step, setStep: (s: Step) => void, exit: () => void): R
           </Text>
           <Box marginTop={1}>
             <RuleListInput
+              key={project.path}
               projectName={project.name}
               onSubmit={(rules) => {
                 const rulesByPath = { ...step.ctx.rulesByPath };
