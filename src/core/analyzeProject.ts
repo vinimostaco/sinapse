@@ -46,6 +46,14 @@ export type AnalyzeOutcome =
       sourceTruncated: boolean;
     };
 
+/** Emitted as analysis moves through modules and the hub — lets a caller render live progress. */
+export type AnalyzeProgressEvent =
+  | { kind: "module-start"; label: string; index: number; total: number }
+  | { kind: "module-done"; label: string }
+  | { kind: "module-failed"; label: string; message: string }
+  | { kind: "hub-start" }
+  | { kind: "hub-done" };
+
 export interface AnalyzeOptions {
   project: ProjectRecord;
   adapter: AiEngineAdapter;
@@ -55,6 +63,7 @@ export interface AnalyzeOptions {
   force?: boolean;
   timeoutMs?: number;
   maxModules?: number;
+  onProgress?: (event: AnalyzeProgressEvent) => void;
 }
 
 export function projectNoteRelPath(project: ProjectRecord): string {
@@ -174,9 +183,18 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     });
 
   // --- module notes ---
+  let moduleProgress = 0;
   for (const mod of staleModules) {
+    moduleProgress++;
     const files = await readModuleFiles(project.path, mod);
     if (files.length === 0) continue;
+
+    opts.onProgress?.({
+      kind: "module-start",
+      label: mod.label,
+      index: moduleProgress,
+      total: staleModules.length,
+    });
 
     let result: AnalysisResult;
     try {
@@ -184,8 +202,13 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     } catch (err) {
       // One bad module must not abort the whole project; the others and the hub
       // still get updated, and this module stays stale for the next pass.
-      console.error(`  modulo ${mod.label}: ${(err as Error).message}`);
+      const message = (err as Error).message;
+      // A progress consumer (the scan TUI) renders this itself — printing here
+      // too would tear straight through Ink's redraw. Callers without one
+      // (the daemon) still need it on stderr, since nothing else surfaces it.
+      if (!opts.onProgress) console.error(`  modulo ${mod.label}: ${message}`);
       modulesFailed.push(mod.label);
+      opts.onProgress?.({ kind: "module-failed", label: mod.label, message });
       continue;
     }
 
@@ -217,9 +240,11 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     // same analysis again — which is exactly what happened when the hub call
     // failed after twelve modules had succeeded.
     await persistModuleProgress();
+    opts.onProgress?.({ kind: "module-done", label: mod.label });
   }
 
   // --- project hub ---
+  opts.onProgress?.({ kind: "hub-start" });
   const rules = project.rules ?? [];
   const projectPrompt =
     rules.length > 0
@@ -265,6 +290,8 @@ export async function analyzeProject(opts: AnalyzeOptions): Promise<AnalyzeOutco
     modules: nextModules,
     rulesHash,
   });
+
+  opts.onProgress?.({ kind: "hub-done" });
 
   return {
     kind: "written",
