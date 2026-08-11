@@ -3,106 +3,432 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sinapse</title>
-<meta name="description" content="Cerebro persistente para IAs de codigo: escaneia projetos e mantem um vault Obsidian como fonte da verdade." />
-<style>
-  :root {
-    color-scheme: dark light;
-    --bg: #0b0e14;
-    --fg: #e6e9ef;
-    --muted: #8b93a7;
-    --accent: #7cc4ff;
-    --panel: #131720;
-    --border: #232838;
-  }
-  @media (prefers-color-scheme: light) {
-    :root {
-      --bg: #f7f8fa;
-      --fg: #14171f;
-      --muted: #5a6272;
-      --accent: #0969da;
-      --panel: #ffffff;
-      --border: #e2e5eb;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    display: flex;
-    min-height: 100vh;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-  }
-  main { max-width: 640px; width: 100%; }
-  h1 {
-    font-size: 1.9rem;
-    margin: 0 0 8px;
-    letter-spacing: -0.02em;
-  }
-  p.tagline {
-    color: var(--muted);
-    margin: 0 0 32px;
-    line-height: 1.5;
-  }
-  .install {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 16px 18px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    overflow-x: auto;
-  }
-  .install code {
-    color: var(--accent);
-    white-space: nowrap;
-    font-size: 0.95rem;
-  }
-  .install button {
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--fg);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font: inherit;
-    font-size: 0.8rem;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-  .install button:hover { border-color: var(--accent); color: var(--accent); }
-  .links {
-    margin-top: 24px;
-    display: flex;
-    gap: 20px;
-    color: var(--muted);
-    font-size: 0.9rem;
-  }
-  .links a { color: inherit; }
-  .links a:hover { color: var(--accent); }
-</style>
+<title>Sinapse — um cérebro persistente para IAs de código</title>
+<meta name="description" content="O Sinapse roda em background, entende os projetos da sua máquina e mantém um vault do Obsidian como fonte da verdade sobre cada codebase, atualizado conforme o código muda." />
+<meta name="theme-color" content="#0b0e14" />
+<meta property="og:title" content="Sinapse — um cérebro persistente para IAs de código" />
+<meta property="og:description" content="Um daemon que mantém um vault do Obsidian como fonte da verdade sobre cada codebase da sua máquina." />
+<meta property="og:type" content="website" />
+<link rel="stylesheet" href="style.css" />
+<script>document.documentElement.className = "js";</script>
 </head>
 <body>
-<main>
-  <h1>Sinapse</h1>
-  <p class="tagline">Cerebro persistente para IAs de codigo: escaneia seus projetos e mantem<br>
-  um vault Obsidian como fonte da verdade, atualizado conforme o codigo muda.</p>
 
-  <div class="install">
-    <code id="cmd">curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh</code>
-    <button onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent); this.textContent='copiado'">copiar</button>
+<!-- A rede vive fora do herói: ela precisa atravessar a página inteira como régua. -->
+<canvas id="net" aria-hidden="true"></canvas>
+
+<a class="skip" href="#s01">Pular a animação e ir para o conteúdo</a>
+
+<section class="hero" id="hero">
+  <div class="hero-stage">
+    <div class="hero-overlay">
+      <!-- No desktop o wordmark e o ASCII de 60 colunas desenhado no canvas, e
+           este h1 fica so pra leitor de tela. No mobile nao ha largura pra 60
+           colunas, entao o h1 vira o proprio wordmark, em texto de verdade. -->
+      <h1 class="hero-h1">Sinapse</h1>
+      <!-- Caixa vazia: o canvas le o rect dela pra posicionar o wordmark ASCII,
+           entao a arte nunca sai de sincronia com o texto ao lado. -->
+      <div class="wordmark-box" data-wordmark aria-hidden="true"></div>
+      <p class="hero-eyebrow" aria-hidden="true">um cérebro persistente para IAs de código</p>
+      <p class="hero-sub">
+        Seus assistentes de IA recomeçam o entendimento do zero a cada conversa.
+        O Sinapse roda em background, lê os projetos da sua máquina e mantém um vault
+        do Obsidian como fonte da verdade — atualizado conforme o código muda.
+      </p>
+
+      <div class="cmd" data-cmd>
+        <code class="cmd-text">curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh</code>
+        <button class="cmd-copy" type="button" data-copy="curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh" aria-label="Copiar comando de instalação">copiar</button>
+        <span class="sr-only" role="status" data-copy-status></span>
+      </div>
+
+      <p class="hero-note">Linux x86_64 e macOS · binário único, sem Node instalado</p>
+
+      <nav class="hero-links" aria-label="Links do projeto">
+        <a href="https://github.com/vinimostaco/sinapse">GitHub</a>
+        <a href="https://github.com/vinimostaco/sinapse/releases">Releases</a>
+        <a href="https://github.com/vinimostaco/sinapse#uso">Documentação</a>
+      </nav>
+    </div>
+
+    <button class="hero-skip" type="button" data-skip>pular <span aria-hidden="true">↓</span></button>
+  </div>
+</section>
+
+<main>
+
+<!-- ─────────────────────────────── 01 ─────────────────────────────── -->
+<section class="sec" id="s01">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="0"><span class="num">01</span> Daemon</p>
+    <h2>Ele roda enquanto você trabalha.</h2>
+    <p>
+      O daemon observa os projetos habilitados, espera 5&nbsp;s de calmaria depois da
+      última escrita e enfileira a reanálise. Antes de gastar qualquer chamada de IA
+      ele compara o fingerprint do projeto e o hash de cada módulo: o que não mudou é
+      pulado.
+    </p>
+    <p>
+      O teto padrão é de 30 chamadas por hora, e dá para pausar a fila a qualquer momento.
+    </p>
+    <p class="sec-link"><a href="https://github.com/vinimostaco/sinapse#uso"><code>sinapse daemon status</code> <span aria-hidden="true">→</span></a></p>
   </div>
 
-  <div class="links">
+  <div class="sec-visual">
+    <p class="tui-status"><span class="dot dot-accent" aria-hidden="true">●</span> vault /home/vini/SinapseVault · 4 projeto(s)</p>
+    <div class="panel" data-panel>
+      <div class="panel-title">Escaneando</div>
+      <div class="panel-body tui-grid" id="slot-scan">
+        <span class="dot dot-accent" aria-hidden="true">●</span><span class="tui-name">loja-api</span><span class="tui-detail" data-scan="0">modulo src/db (3/7)...</span>
+        <span class="dot dot-dim" aria-hidden="true">●</span><span class="tui-name">loja-web</span><span class="tui-detail" data-scan="1">sem mudancas — pulando</span>
+        <span class="dot dot-dim" aria-hidden="true">●</span><span class="tui-name">design-system</span><span class="tui-detail" data-scan="2">aguardando</span>
+        <span class="dot dot-warn" aria-hidden="true">●</span><span class="tui-name">relatorios</span><span class="tui-detail" data-scan="3">sem consentimento</span>
+      </div>
+    </div>
+    <p class="caption">Saída de <code>sinapse scan</code>. Cada bolinha é um estado real da fila.</p>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 02 ─────────────────────────────── -->
+<section class="sec" id="s02">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="1"><span class="num">02</span> Vault</p>
+    <h2>A nota é um arquivo <code>.md</code> seu, não um banco fechado.</h2>
+    <p>
+      Cada projeto vira uma nota-hub em <code>Sinapse/&lt;projeto&gt;/_index.md</code> mais
+      uma nota por módulo, ligadas por wikilink — o grafo do Obsidian passa a desenhar
+      a sua codebase.
+    </p>
+    <p>
+      O texto da IA fica dentro de uma região delimitada por comentários HTML; fora dela
+      há uma seção “Notas do usuário” que o Sinapse nunca toca. Se o vault sumir, o pior
+      caso é reescanear o código: nenhum conhecimento existe só dentro do Sinapse.
+    </p>
+    <p class="sec-link"><a href="https://github.com/vinimostaco/sinapse#documenta%C3%A7%C3%A3o">Ver o formato completo da nota <span aria-hidden="true">→</span></a></p>
+  </div>
+
+  <div class="sec-visual">
+    <div class="note-card">
+      <div class="note-path">Sinapse/loja-api-9f3b2c81/_index.md</div>
+      <div class="note-body" id="slot-nota">
+        <div class="nl fm-rule" data-line>---</div>
+        <div class="nl" data-line><span class="k">sinapse:</span></div>
+        <div class="nl" data-line>  <span class="k">managed:</span> <span class="b">true</span></div>
+        <div class="nl" data-line>  <span class="k">source_hash:</span> <span class="h">6b1f0a7c9d2e…</span></div>
+        <div class="nl" data-line>  <span class="k">note_hash:</span> <span class="h">c4e8a2f60b9d…</span></div>
+        <div class="nl" data-line data-mobile="skip">  <span class="k">generated_by:</span> claude-code</div>
+        <div class="nl" data-line data-mobile="skip">  <span class="k">status:</span> current</div>
+        <div class="nl fm-rule" data-line>---</div>
+        <div class="nl" data-line>&nbsp;</div>
+        <div class="nl h1" data-line># loja-api</div>
+        <div class="nl" data-line>&nbsp;</div>
+        <div class="nl callout" data-line>&gt; [!info] Gerado automaticamente pelo Sinapse.</div>
+        <div class="nl" data-line>&nbsp;</div>
+        <div class="region region-gen">
+          <div class="nl mark" data-line>&lt;!-- sinapse:generated:start --&gt;</div>
+          <div class="nl" data-line>API HTTP de catalogo, pedidos e pagamentos.</div>
+          <div class="nl" data-line>Persistencia em Postgres via <span class="c">src/db</span> (knex)</div>
+          <div class="nl" data-line>e um worker de filas em <span class="c">src/jobs</span>.</div>
+          <div class="nl" data-line>&nbsp;</div>
+          <div class="nl h3" data-line>### Modulos</div>
+          <div class="nl" data-line>- <span class="w">[[Modules/src-api|src/api]]</span></div>
+          <div class="nl" data-line>- <span class="w">[[Modules/src-db|src/db]]</span></div>
+          <div class="nl" data-line>- <span class="w">[[Modules/src-jobs|src/jobs]]</span></div>
+          <div class="nl mark" data-line>&lt;!-- sinapse:generated:end --&gt;</div>
+        </div>
+        <div class="nl" data-line>&nbsp;</div>
+        <div class="nl h2m" data-line>## Notas do usuario</div>
+        <div class="region region-user">
+          <span class="region-tag">o Sinapse nunca escreve aqui</span>
+          <div class="nl mark-ok" data-line>&lt;!-- sinapse:user:start --&gt;</div>
+          <div class="nl" data-line><span class="i">_Adicione suas anotacoes aqui._</span></div>
+          <div class="nl mark-ok" data-line>&lt;!-- sinapse:user:end --&gt;</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 03 ─────────────────────────────── -->
+<section class="sec" id="s03">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="2"><span class="num">03</span> Conflito</p>
+    <h2>Você editou à mão. O código mudou. Nada é sobrescrito.</h2>
+    <p>
+      O Sinapse guarda o hash do que ele mesmo escreveu. Se a região gerada não bate
+      mais com esse hash, ele conclui que a nota é sua e para: em vez de substituir,
+      insere a atualização como proposta e marca a nota como conflito.
+    </p>
+    <p>
+      <code>sinapse review</code> mostra as duas versões lado a lado e você decide com
+      uma tecla — aceitar, manter a sua, pular.
+    </p>
+    <p class="sec-link"><a href="https://github.com/vinimostaco/sinapse#uso"><code>sinapse review</code> <span aria-hidden="true">→</span></a></p>
+  </div>
+
+  <div class="sec-visual">
+    <div class="panel" data-panel>
+      <div class="panel-title">loja-api</div>
+      <div class="panel-sub">Sinapse/loja-api-9f3b2c81/_index.md</div>
+      <div class="panel-body diff">
+        <div class="diff-col">
+          <p class="diff-head diff-head-warn">No vault agora (sua versao)</p>
+          <p>API HTTP de catalogo e pedidos.</p>
+          <p>Entrada em src/index.ts.</p>
+          <p>Persistencia em Postgres via</p>
+          <p>src/db (knex).</p>
+          <p class="more">… (+12 linhas)</p>
+        </div>
+        <div class="diff-col">
+          <p class="diff-head diff-head-accent">Proposta do Sinapse (codigo mudou)</p>
+          <p>API HTTP de catalogo, pedidos e</p>
+          <p>pagamentos. Entrada em src/index.ts</p>
+          <p>e um worker em src/jobs/.</p>
+          <p>Persistencia em Postgres via src/db</p>
+          <p class="more">… (+18 linhas)</p>
+        </div>
+      </div>
+      <div class="helpbar">
+        <span><kbd>a</kbd> aceitar</span><span><kbd>r</kbd> manter a sua</span><span><kbd>s</kbd> pular</span><span><kbd>q</kbd> sair</span>
+      </div>
+    </div>
+
+    <div class="note-card note-card-sm">
+      <div class="note-path">o mesmo conflito, aberto no Obsidian</div>
+      <div class="note-body">
+        <div class="region region-gen">
+          <div class="nl mark">&lt;!-- sinapse:generated:start --&gt;</div>
+          <div class="nl">API HTTP de catalogo e pedidos.</div>
+          <div class="nl mark">&lt;!-- sinapse:generated:end --&gt;</div>
+        </div>
+        <div class="nl">&nbsp;</div>
+        <div class="nl callout callout-warn">&gt; [!warning] O codigo mudou mas esta nota foi editada a mao.</div>
+        <div class="nl">&nbsp;</div>
+        <div class="region region-prop">
+          <div class="nl mark-warn">&lt;!-- sinapse:proposed:start --&gt;</div>
+          <div class="nl">API HTTP de catalogo, pedidos e pagamentos.</div>
+          <div class="nl mark-warn">&lt;!-- sinapse:proposed:end --&gt;</div>
+        </div>
+      </div>
+    </div>
+    <p class="caption">O mesmo mecanismo de marcadores aparece em toda nota.</p>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 04 ─────────────────────────────── -->
+<section class="sec" id="s04">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="3"><span class="num">04</span> Relações</p>
+    <h2>O que só o Sinapse sabe: como os seus projetos se ligam.</h2>
+    <p>
+      Uma heurística local — sem IA, sem enviar código para lugar nenhum — procura sinais
+      de que um projeto depende do outro: uma dependência cujo nome bate com outro projeto
+      seu, ou uma tabela escrita em um repo e lida em outro.
+    </p>
+    <p>
+      Nada disso vira link sozinho: cada candidata chega com arquivo, linha e trecho, e só
+      entra no vault depois de você confirmar. Um agente que enxerga um repositório por vez
+      nunca descobre isso.
+    </p>
+    <p class="sec-link"><a href="https://github.com/vinimostaco/sinapse#uso"><code>sinapse relations review</code> <span aria-hidden="true">→</span></a></p>
+  </div>
+
+  <div class="sec-visual">
+    <svg class="graph" viewBox="0 0 440 300" role="img" aria-label="Grafo de quatro projetos: loja-web depende do design-system pelo pacote @vini/design-system; relatorios depende de loja-api pela tabela pagamentos; uma relação candidata aguarda revisão; uma relação foi descartada.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--accent)" />
+        </marker>
+        <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--warn)" />
+        </marker>
+      </defs>
+
+      <path class="g-edge g-ok" d="M132 64 L246 64" marker-end="url(#ar)" />
+      <text class="g-lbl" x="189" y="32" text-anchor="middle">pacote @vini/design-system</text>
+
+      <path class="g-edge g-ok" d="M112 232 L112 100" marker-end="url(#ar)" />
+      <text class="g-lbl" x="120" y="170" text-anchor="start">tabela pagamentos</text>
+
+      <path class="g-edge g-cand" d="M256 232 L156 245" marker-end="url(#arw)" />
+      <text class="g-lbl g-lbl-warn" x="210" y="278" text-anchor="middle">candidata · aguardando revisao</text>
+
+      <path class="g-edge g-drop" d="M300 100 L300 214" />
+      <text class="g-lbl g-lbl-drop" x="310" y="160" text-anchor="start">users</text>
+
+      <g class="g-node"><rect x="36" y="44" width="96" height="40" rx="8" /><text x="84" y="69" text-anchor="middle">loja-web</text></g>
+      <g class="g-node"><rect x="246" y="44" width="112" height="40" rx="8" /><text x="302" y="69" text-anchor="middle">design-system</text></g>
+      <g class="g-node"><rect x="56" y="214" width="96" height="40" rx="8" /><text x="104" y="239" text-anchor="middle">loja-api</text></g>
+      <g class="g-node"><rect x="256" y="214" width="104" height="40" rx="8" /><text x="308" y="239" text-anchor="middle">relatorios</text></g>
+    </svg>
+
+    <ul class="legend">
+      <li><span class="lg lg-ok" aria-hidden="true"></span> confirmada — virou wikilink no vault</li>
+      <li><span class="lg lg-cand" aria-hidden="true"></span> candidata — espera você confirmar</li>
+      <li><span class="lg lg-drop" aria-hidden="true"></span> rejeitada — não é proposta de novo</li>
+    </ul>
+
+    <div class="evidence">
+      <p class="evidence-title">A evidência que gerou a candidata</p>
+      <p><span class="ev-kind">[read]</span> <span class="ev-file">src/reports/revenue.ts:42</span> — <span class="ev-code">.from('pagamentos')</span></p>
+      <p><span class="ev-kind">[write]</span> <span class="ev-file">db/schema.sql:118</span> — <span class="ev-code">CREATE TABLE pagamentos (</span></p>
+    </div>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 05 ─────────────────────────────── -->
+<section class="sec" id="s05">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="4"><span class="num">05</span> MCP</p>
+    <h2>E a IA lê direto, sem você colar nada.</h2>
+    <p>
+      <code>sinapse mcp</code> sobe um servidor MCP em stdio com seis ferramentas: listar
+      projetos, regras, relações, visão geral, nota de módulo e busca em todas as notas do
+      vault. As respostas que trazem nota — visão geral e nota de módulo — viajam com a
+      data e o estado, e avisam quando podem estar defasadas.
+    </p>
+    <p>
+      Dentro de um repo só, <code>sinapse export</code> escreve a mesma coisa num
+      <code>CLAUDE.md</code> e num <code>AGENTS.md</code>, delimitados pelos mesmos
+      marcadores — o que estava no arquivo antes continua lá.
+    </p>
+  </div>
+
+  <div class="sec-visual">
+    <div class="cmd cmd-sm" data-cmd>
+      <code class="cmd-text">claude mcp add sinapse -s user -- ~/.local/bin/sinapse mcp</code>
+      <button class="cmd-copy" type="button" data-copy="claude mcp add sinapse -s user -- ~/.local/bin/sinapse mcp" aria-label="Copiar comando de registro no MCP">copiar</button>
+      <span class="sr-only" role="status" data-copy-status></span>
+    </div>
+
+    <div class="call">
+      <span class="chip">get_project_relations</span>
+      <code class="call-args">{ "project": "relatorios" }</code>
+    </div>
+
+    <pre class="json"><span class="p">{</span>
+  <span class="k">"project"</span>: <span class="s">"relatorios"</span>,
+  <span class="k">"relations"</span>: <span class="p">[{</span>
+    <span class="k">"kind"</span>: <span class="s">"shared-identifier"</span>,
+    <span class="k hl">"direction"</span>: <span class="s">"depende-de"</span>,
+    <span class="k hl">"otherProject"</span>: <span class="s">"loja-api"</span>,
+    <span class="k">"identifier"</span>: <span class="s">"pagamentos"</span>,
+    <span class="k hl">"evidence"</span>: <span class="p">[{</span>
+      <span class="k">"file"</span>: <span class="s">"src/reports/revenue.ts"</span>,
+      <span class="k">"line"</span>: <span class="n">42</span>,
+      <span class="k">"excerpt"</span>: <span class="s">".from('pagamentos')"</span>
+    <span class="p">}]</span>
+  <span class="p">}]</span>
+<span class="p">}</span></pre>
+
+    <dl class="tools">
+      <div><dt>list_projects</dt><dd>o que está habilitado</dd></div>
+      <div><dt>get_project_rules</dt><dd>as regras que você definiu</dd></div>
+      <div><dt>get_project_relations</dt><dd>as ligações confirmadas</dd></div>
+      <div><dt>get_project_overview</dt><dd>a nota-hub do projeto</dd></div>
+      <div><dt>get_module_note</dt><dd>a nota de um módulo</dd></div>
+      <div><dt>search_notes</dt><dd>busca em todo o vault</dd></div>
+    </dl>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 06 ─────────────────────────────── -->
+<section class="sec" id="s06">
+  <div class="sec-text">
+    <p class="eyebrow" data-rail-node="5"><span class="num">06</span> Consentimento</p>
+    <h2>Nenhuma key embutida. Nada sai sem você dizer sim.</h2>
+    <p>
+      O Sinapse não traz motor de IA próprio nem cobra por chamada: ele detecta o que já
+      está instalado na sua máquina — Claude Code, Ollama, Gemini CLI, Codex, GitHub
+      Copilot CLI, ou uma API key sua numa variável de ambiente.
+    </p>
+    <p>
+      Ele também nunca varre o disco inteiro: a raiz de busca é confirmada por você no
+      onboarding, e nenhum projeto vem pré-selecionado na hora de autorizar o envio de
+      código. Expor as notas via MCP é um segundo “sim”, separado e revogável.
+    </p>
+    <p class="fineprint">
+      O Sinapse não cobra por chamada de modelo. O motor que você já usa pode cobrar —
+      por isso existe um teto de 30 chamadas por hora.
+    </p>
+  </div>
+
+  <div class="sec-visual">
+    <div class="panel" data-panel>
+      <div class="panel-title">Consentimento · envio para claude-code</div>
+      <div class="panel-sub">Nada e enviado sem consentimento explicito — nenhum projeto vem pre-selecionado.</div>
+      <div class="panel-body consent">
+        <p class="on"><span class="cur" aria-hidden="true">❯</span> <span class="box">◉</span> <span class="tui-name">loja-api</span> <span class="path">/home/vini/dev/loja-api</span></p>
+        <p><span class="cur" aria-hidden="true"> </span> <span class="box">◉</span> <span class="tui-name">loja-web</span> <span class="path">/home/vini/dev/loja-web</span></p>
+        <p class="off"><span class="cur" aria-hidden="true"> </span> <span class="box">○</span> <span class="tui-name">design-system</span> <span class="path">/home/vini/dev/design-system</span></p>
+        <p class="off"><span class="cur" aria-hidden="true"> </span> <span class="box">○</span> <span class="tui-name">relatorios</span> <span class="path">/home/vini/dev/relatorios</span></p>
+      </div>
+      <div class="helpbar">
+        <span>2/4 selecionado(s)</span><span><kbd>espaço</kbd> selecionar</span><span><kbd>a</kbd> alternar tudo</span><span><kbd>enter</kbd> confirmar</span>
+      </div>
+    </div>
+
+    <ul class="principles">
+      <li>O vault é a fonte da verdade — não um cache.</li>
+      <li>O Sinapse não gerencia sincronização — ele escreve arquivos, e onde eles ficam é você quem decide.</li>
+      <li>Nenhuma API key embutida no binário.</li>
+      <li>Edição manual nunca é sobrescrita.</li>
+      <li>Nenhuma interpolação de shell com caminho seu.</li>
+      <li>O escaneamento parte sempre de uma raiz que você confirmou.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ─────────────────────────────── 07 ─────────────────────────────── -->
+<section class="sec sec-full" id="s07">
+  <p class="eyebrow"><span class="num">07</span> Instalar</p>
+  <h2 class="big">Instale e esqueça que está rodando.</h2>
+
+  <div class="cmd cmd-lg" data-cmd>
+    <code class="cmd-text">curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh</code>
+    <button class="cmd-copy" type="button" data-copy="curl -fsSL https://sinapse-1xx.pages.dev/install.sh | sh" aria-label="Copiar comando de instalação">copiar</button>
+    <span class="sr-only" role="status" data-copy-status></span>
+  </div>
+
+  <p class="hero-note">
+    v0.1.0 · o instalador cobre Linux x86_64 e macOS (arm64/x64).
+    Outros alvos: <a href="https://github.com/vinimostaco/sinapse/releases">baixe o binário no Releases</a>.
+  </p>
+
+  <dl class="cmds">
+    <div><dt>sinapse</dt><dd>onboarding interativo</dd></div>
+    <div><dt>sinapse scan</dt><dd>atualiza o vault (só o que mudou)</dd></div>
+    <div><dt>sinapse review</dt><dd>revisa notas em conflito</dd></div>
+    <div><dt>sinapse dashboard</dt><dd>painel ao vivo do daemon</dd></div>
+    <div><dt>sinapse daemon start</dt><dd>roda em background</dd></div>
+    <div><dt>sinapse daemon install</dt><dd>serviço do SO (systemd / launchd)</dd></div>
+    <div><dt>sinapse relations scan</dt><dd>detecta candidatas de relação</dd></div>
+    <div><dt>sinapse export</dt><dd>escreve CLAUDE.md e AGENTS.md</dd></div>
+  </dl>
+</section>
+
+</main>
+
+<footer>
+  <div class="foot-col">
+    <p class="foot-h">Projeto</p>
     <a href="https://github.com/vinimostaco/sinapse">GitHub</a>
     <a href="https://github.com/vinimostaco/sinapse/releases">Releases</a>
-    <a href="https://github.com/vinimostaco/sinapse#uso">Documentacao</a>
+    <a href="https://github.com/vinimostaco/sinapse#documenta%C3%A7%C3%A3o">Documentação</a>
   </div>
-</main>
+  <div class="foot-col">
+    <p class="foot-h">Comandos</p>
+    <a href="https://github.com/vinimostaco/sinapse#uso">scan</a>
+    <a href="https://github.com/vinimostaco/sinapse#uso">review</a>
+    <a href="https://github.com/vinimostaco/sinapse#uso">dashboard</a>
+  </div>
+  <div class="foot-col">
+    <p class="foot-h">Sinapse</p>
+    <p class="foot-p">Um cérebro persistente para IAs de código.</p>
+  </div>
+</footer>
+
+<script src="section.js" defer></script>
+<script src="hero.js" defer></script>
 </body>
 </html>
